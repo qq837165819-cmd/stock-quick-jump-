@@ -105,7 +105,7 @@ object StockResolver {
     }
 
     fun resolve(input: String): Pair<String, String>? {
-        val s = input.replace('\\u3000', ' ').trim()
+        val s = input.replace('\u3000', ' ').trim()
         Regex("(?<!\\d)(\\d{6})(?!\\d)").find(s)?.let { m ->
             val code = m.groupValues[1]
             return (stocks.entries.firstOrNull { it.value == code }?.key ?: "股票 $code") to code
