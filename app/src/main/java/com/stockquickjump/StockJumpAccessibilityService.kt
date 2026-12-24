@@ -76,18 +76,42 @@ class StockJumpAccessibilityService : AccessibilityService() {
 
     private fun handleTonghuashunTitleClick(event: AccessibilityEvent) {
         val source = event.source ?: return
+        val display = resources.displayMetrics
+        val screenHeight = display.heightPixels
+        val screenWidth = display.widthPixels
+
+        // Only inspect the compact stock-title strip at the top of an individual
+        // quote page. List tabs (自选股/持仓股) and their large parent containers
+        // must never be allowed to resolve a stock from the first row underneath.
+        fun isTitleStripNode(node: AccessibilityNodeInfo): Boolean {
+            val bounds = android.graphics.Rect()
+            node.getBoundsInScreen(bounds)
+            val nodeHeight = bounds.height()
+            val nodeWidth = bounds.width()
+            return nodeHeight > 0 && nodeWidth > 0 &&
+                bounds.top >= 0 &&
+                bounds.top < screenHeight * 0.18f &&
+                bounds.bottom <= screenHeight * 0.20f &&
+                nodeHeight <= screenHeight * 0.10f &&
+                nodeWidth <= screenWidth * 0.95f &&
+                nodeWidth.toLong() * nodeHeight.toLong() <=
+                    screenWidth.toLong() * screenHeight.toLong() / 8L
+        }
+
         val candidates = mutableListOf<String>()
+        // Event text belongs to the actual clicked view; do not recursively scan
+        // descendants because a tab's parent can contain the first stock in a list.
         event.text?.forEach { candidates.add(it?.toString().orEmpty()) }
         event.contentDescription?.toString()?.let { candidates.add(it) }
 
-        // Tonghuashun versions expose the title differently: sometimes the clickable
-        // node itself is empty and the stock name/code sits on a parent or child.
-        collectNodeText(source, candidates, 0)
-        var parent = source.parent
+        var node: AccessibilityNodeInfo? = source
         var depth = 0
-        while (parent != null && depth < 5) {
-            collectNodeText(parent, candidates, 0)
-            parent = parent.parent
+        while (node != null && depth < 4) {
+            if (isTitleStripNode(node)) {
+                node.text?.toString()?.let { candidates.add(it) }
+                node.contentDescription?.toString()?.let { candidates.add(it) }
+            }
+            node = node.parent
             depth++
         }
 
