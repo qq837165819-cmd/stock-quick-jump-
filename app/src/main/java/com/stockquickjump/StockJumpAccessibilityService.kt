@@ -41,10 +41,18 @@ class StockJumpAccessibilityService : AccessibilityService() {
             return
         }
 
-        // A tap on a photo/image can open a viewer; OCR the resulting screen.
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && isImageNode(event.source)) {
-            requestOcrScreenshot()
-            return
+        // Image taps are not consistently exposed as ImageView: many apps wrap photos
+        // in clickable containers. Inspect the clicked node, its ancestors and descendants.
+        // Also OCR textless clickable nodes as a fallback for photo cards/viewers.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            val source = event.source
+            if (isImageNodeInHierarchy(source) ||
+                (source != null && source.isClickable &&
+                    source.text.isNullOrBlank() &&
+                    source.contentDescription.isNullOrBlank())) {
+                requestOcrScreenshot()
+                return
+            }
         }
 
         // Once the stock app becomes active, perform its search workflow.
@@ -78,13 +86,33 @@ class StockJumpAccessibilityService : AccessibilityService() {
         jumpToStock(found.second)
     }
 
-    private fun isImageNode(node: AccessibilityNodeInfo?): Boolean {
+    private fun isImageNodeInHierarchy(node: AccessibilityNodeInfo?): Boolean {
         if (node == null) return false
-        val cls = node.className?.toString().orEmpty()
-        val desc = node.contentDescription?.toString().orEmpty()
-        return cls.contains("Image", ignoreCase = true) ||
-            cls.contains("Photo", ignoreCase = true) ||
-            desc.contains("图片") || desc.contains("照片") || desc.contains("相册")
+        fun matches(n: AccessibilityNodeInfo): Boolean {
+            val cls = n.className?.toString().orEmpty()
+            val desc = n.contentDescription?.toString().orEmpty()
+            return cls.contains("Image", ignoreCase = true) ||
+                cls.contains("Photo", ignoreCase = true) ||
+                desc.contains("图片") || desc.contains("照片") ||
+                desc.contains("相册") || desc.contains("图像")
+        }
+        if (matches(node)) return true
+        var parent = node.parent
+        var depth = 0
+        while (parent != null && depth < 4) {
+            if (matches(parent)) return true
+            parent = parent.parent
+            depth++
+        }
+        fun hasImageChild(n: AccessibilityNodeInfo, depth: Int): Boolean {
+            if (depth >= 3) return false
+            for (i in 0 until n.childCount) {
+                val child = n.getChild(i) ?: continue
+                if (matches(child) || hasImageChild(child, depth + 1)) return true
+            }
+            return false
+        }
+        return hasImageChild(node, 0)
     }
 
     private fun requestOcrScreenshot() {
