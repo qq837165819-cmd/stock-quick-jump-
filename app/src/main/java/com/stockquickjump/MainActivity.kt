@@ -18,11 +18,11 @@ class MainActivity : Activity() {
         }
         layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.5.1"
+            text = "股票快跳 0.5.2"
         })
         layout.addView(TextView(this).apply {
             textSize = 14f
-            text = "支持尽可能多的应用长按/选择股票文字；点击图片后尝试中文 OCR。股票名单联网更新并缓存在本机。"
+            text = "支持尽可能多的应用长按/选择股票文字；点击图片后自动尝试中文 OCR（兼容图片外层容器）。股票名单联网更新并缓存在本机。"
         })
         layout.addView(TextView(this).apply {
             textSize = 13f
