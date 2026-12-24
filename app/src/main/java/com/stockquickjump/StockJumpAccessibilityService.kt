@@ -38,6 +38,10 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
+        if (pkg == stockPackage && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            handleTonghuashunTitleClick(event)
+        }
+
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
             handleTextEvent(event)
