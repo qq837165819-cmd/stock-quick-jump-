@@ -47,6 +47,13 @@ class ConceptOverlay(private val service: AccessibilityService) {
             text = "看盘吧 · ${result.dateLabel} · 更新 ${result.updatedAt}"
             setTextColor(Color.LTGRAY); textSize = 11f
         })
+        if (result.concepts.isEmpty()) {
+            body.addView(TextView(service).apply {
+                text = "已识别股票，但暂时没有匹配到看盘吧概念数据。可能是网页结构变化或当日暂无对应记录。"
+                setTextColor(Color.LTGRAY); textSize = 13f
+                setPadding(0, dp(14), 0, dp(14))
+            })
+        }
         result.concepts.forEachIndexed { index, stat ->
             val section = LinearLayout(service).apply {
                 orientation = LinearLayout.VERTICAL
@@ -93,6 +100,10 @@ class ConceptOverlay(private val service: AccessibilityService) {
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(74) }
         panel = root
         try { wm.addView(root, params) } catch (_: Exception) { panel = null }
+    }
+
+    fun showLookupFailed(stockName: String, code: String) {
+        show(StockConceptResult(stockName, code, "暂未获取到概念数据", emptyList(), "--"))
     }
 
     fun dismiss() {
