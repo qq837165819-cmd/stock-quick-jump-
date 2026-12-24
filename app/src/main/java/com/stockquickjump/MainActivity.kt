@@ -11,26 +11,41 @@ import android.widget.TextView
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 48, 32, 32) }
-        l.addView(TextView(this).apply {
+        StockResolver.initialize(applicationContext)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 48, 32, 32)
+        }
+        layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.5.0\n支持多应用长按股票文字识别，并尝试识别点击图片后的屏幕文字。"
+            text = "股票快跳 0.5.1"
         })
-        l.addView(TextView(this).apply {
+        layout.addView(TextView(this).apply {
             textSize = 14f
-            text = "使用说明：开启无障碍服务后，在微信、淘股吧等应用长按股票名称；查看股票图片时点击图片，程序会尝试读取当前屏幕并进行中文 OCR。图片识别需要 Android 11 或更高版本，并受应用页面和系统限制。"
+            text = "支持尽可能多的应用长按/选择股票文字；点击图片后尝试中文 OCR。股票名单联网更新并缓存在本机。"
         })
-        l.addView(Button(this).apply {
+        layout.addView(TextView(this).apply {
+            textSize = 13f
+            text = "提示：不同应用开放给 Android 的文字信息不同，部分页面可能无法读取。图片 OCR 需要 Android 11 或更高版本，且受页面防截屏限制。"
+        })
+        layout.addView(Button(this).apply {
             text = "开启无障碍自动跳转"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
-        l.addView(Button(this).apply {
+        layout.addView(Button(this).apply {
+            text = "立即更新 A 股名单"
+            setOnClickListener {
+                StockResolver.refresh(applicationContext, force = true)
+                text = "已发起更新（需联网，完成后自动缓存）"
+            }
+        })
+        layout.addView(Button(this).apply {
             text = "测试：华亚智能 003043"
             setOnClickListener {
                 getSharedPreferences("jump", MODE_PRIVATE).edit().putString("pending_code", "003043").apply()
                 packageManager.getLaunchIntentForPackage("com.hexin.plat.android")?.let { startActivity(it) }
             }
         })
-        setContentView(l)
+        setContentView(layout)
     }
 }
