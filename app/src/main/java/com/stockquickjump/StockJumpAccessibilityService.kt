@@ -75,45 +75,53 @@ class StockJumpAccessibilityService : AccessibilityService() {
     }
 
     private fun handleTonghuashunTitleClick(event: AccessibilityEvent) {
-        val source = event.source ?: return
         val display = resources.displayMetrics
         val screenHeight = display.heightPixels
         val screenWidth = display.widthPixels
 
-        // Only inspect the compact stock-title strip at the top of an individual
-        // quote page. List tabs (自选股/持仓股) and their large parent containers
-        // must never be allowed to resolve a stock from the first row underneath.
-        fun isTitleStripNode(node: AccessibilityNodeInfo): Boolean {
+        // Match only the compact quote-title strip visible in the supplied screenshot.
+        fun isQuoteTitleNode(node: AccessibilityNodeInfo): Boolean {
             val bounds = android.graphics.Rect()
             node.getBoundsInScreen(bounds)
-            val nodeHeight = bounds.height()
-            val nodeWidth = bounds.width()
-            return nodeHeight > 0 && nodeWidth > 0 &&
-                bounds.top >= 0 &&
-                bounds.top < screenHeight * 0.18f &&
-                bounds.bottom <= screenHeight * 0.20f &&
-                nodeHeight <= screenHeight * 0.10f &&
-                nodeWidth <= screenWidth * 0.95f &&
-                nodeWidth.toLong() * nodeHeight.toLong() <=
-                    screenWidth.toLong() * screenHeight.toLong() / 8L
+            return bounds.width() > 0 && bounds.height() > 0 &&
+                bounds.top >= screenHeight * 0.035f &&
+                bounds.bottom <= screenHeight * 0.15f &&
+                bounds.height() <= screenHeight * 0.08f &&
+                bounds.width() <= screenWidth * 0.85f
         }
 
         val candidates = mutableListOf<String>()
-        // Event text belongs to the actual clicked view; do not recursively scan
-        // descendants because a tab's parent can contain the first stock in a list.
         event.text?.forEach { candidates.add(it?.toString().orEmpty()) }
         event.contentDescription?.toString()?.let { candidates.add(it) }
 
-        var node: AccessibilityNodeInfo? = source
+        var node = event.source
         var depth = 0
         while (node != null && depth < 4) {
-            if (isTitleStripNode(node)) {
+            if (isQuoteTitleNode(node)) {
                 node.text?.toString()?.let { candidates.add(it) }
                 node.contentDescription?.toString()?.let { candidates.add(it) }
             }
             node = node.parent
             depth++
         }
+
+        // A title tap may be reported on a generic header node with no text.
+        // Search the window tree, accepting text only inside the title strip;
+        // first stock rows in 自选股/持仓股 sit below this fixed area.
+        val root = findTonghuashunRoot()
+        fun scanTitleNodes(current: AccessibilityNodeInfo?, level: Int, visited: IntArray) {
+            if (current == null || level > 16 || visited[0] >= 900) return
+            visited[0]++
+            if (isQuoteTitleNode(current)) {
+                current.text?.toString()?.let { candidates.add(it) }
+                current.contentDescription?.toString()?.let { candidates.add(it) }
+            }
+            for (i in 0 until current.childCount) {
+                scanTitleNodes(current.getChild(i), level + 1, visited)
+                if (visited[0] >= 900) break
+            }
+        }
+        scanTitleNodes(root, 0, intArrayOf(0))
 
         val found = candidates.asSequence()
             .mapNotNull { StockResolver.resolve(it) }
