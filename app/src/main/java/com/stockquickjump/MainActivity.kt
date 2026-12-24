@@ -14,11 +14,11 @@ class MainActivity : Activity() {
         val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 48, 32, 32) }
         l.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.4.0\n开启无障碍权限后，在微信里长按包含股票名称或代码的消息，尝试自动打开同花顺。"
+            text = "股票快跳 0.5.0\n支持多应用长按股票文字识别，并尝试识别点击图片后的屏幕文字。"
         })
         l.addView(TextView(this).apply {
             textSize = 14f
-            text = "说明：微信不同版本提供的无障碍文字事件可能不同。如果长按消息无法识别，说明该微信界面没有把文字交给系统；此功能需要在你的设备上实测。"
+            text = "使用说明：开启无障碍服务后，在微信、淘股吧等应用长按股票名称；查看股票图片时点击图片，程序会尝试读取当前屏幕并进行中文 OCR。图片识别需要 Android 11 或更高版本，并受应用页面和系统限制。"
         })
         l.addView(Button(this).apply {
             text = "开启无障碍自动跳转"
