@@ -11,7 +11,10 @@ import android.widget.Toast
 class ProcessTextActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val raw = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+        val raw = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+            else -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+        }
         val found = StockResolver.resolve(raw)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36,48,36,32) }
         layout.addView(TextView(this).apply { textSize = 20f; text = if(found != null) "识别到：${found.first}（${found.second}）" else "没有识别到股票名称或六位代码" })
