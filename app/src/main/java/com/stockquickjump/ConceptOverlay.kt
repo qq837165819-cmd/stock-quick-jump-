@@ -58,7 +58,7 @@ class ConceptOverlay(private val service: AccessibilityService) {
             })
             val metrics = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
             fun metric(value: String, label: String, color: Int) = TextView(service).apply {
-                text = "$value\\n$label"; textSize = 14f; gravity = Gravity.CENTER
+                text = "$value\n$label"; textSize = 14f; gravity = Gravity.CENTER
                 setTextColor(color); setPadding(dp(5), dp(8), dp(5), dp(8))
             }
             metrics.addView(metric(stat.sealed.toString(), "涨停", Color.rgb(255, 100, 100)), LinearLayout.LayoutParams(0, dp(54), 1f))
