@@ -16,6 +16,9 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 
 class StockJumpAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
+    private val conceptOverlay by lazy { ConceptOverlay(this) }
+    private var lastConceptCode: String? = null
+    private var lastConceptAt = 0L
     private var attempted = false
     private var lastJumpAt = 0L
     private var lastCode: String? = null
@@ -60,6 +63,29 @@ class StockJumpAccessibilityService : AccessibilityService() {
             if (attempted) return
             attempted = true
             handler.postDelayed({ runSearch(code) }, 500)
+        }
+    }
+
+    private fun handleTonghuashunTitleClick(event: AccessibilityEvent) {
+        val source = event.source ?: return
+        val candidates = mutableListOf<String>()
+        source.text?.toString()?.let { candidates.add(it) }
+        source.contentDescription?.toString()?.let { candidates.add(it) }
+        var parent = source.parent
+        var depth = 0
+        while (parent != null && depth < 2) {
+            parent.text?.toString()?.let { candidates.add(it) }
+            parent.contentDescription?.toString()?.let { candidates.add(it) }
+            parent = parent.parent
+            depth++
+        }
+        val found = candidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull() ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (found.second == lastConceptCode && now - lastConceptAt < 2500) return
+        lastConceptCode = found.second
+        lastConceptAt = now
+        ConceptDataRepository.load(found.second) { result ->
+            if (result != null) conceptOverlay.show(result)
         }
     }
 
