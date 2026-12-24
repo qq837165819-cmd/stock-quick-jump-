@@ -18,15 +18,15 @@ class MainActivity : Activity() {
         }
         layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.5.2"
+            text = "股票快跳 0.5.3"
         })
         layout.addView(TextView(this).apply {
             textSize = 14f
-            text = "支持尽可能多的应用长按/选择股票文字；点击图片后自动尝试中文 OCR（兼容图片外层容器）。股票名单联网更新并缓存在本机。"
+            text = "支持长按/选择股票文字及图片中文 OCR；识别后自动搜索股票、确认对应结果并尝试进入日 K 线页面。支持优先操作分屏中的同花顺窗口。"
         })
         layout.addView(TextView(this).apply {
             textSize = 13f
-            text = "提示：不同应用开放给 Android 的文字信息不同，部分页面可能无法读取。图片 OCR 需要 Android 11 或更高版本，且受页面防截屏限制。"
+            text = "提示：自动操作效果取决于同花顺当前版本及其无障碍节点是否开放；图片 OCR 需要 Android 11 或更高版本，且受页面防截屏限制。"
         })
         layout.addView(Button(this).apply {
             text = "开启无障碍自动跳转"
