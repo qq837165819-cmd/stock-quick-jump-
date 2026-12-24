@@ -74,19 +74,37 @@ object ConceptDataRepository {
             allConcepts.add(ConceptStat(name, sealed, broken, maxBoard, ladder))
         }
 
-        for (element in doc.select("h2,h3,h4,tr")) {
-            if (element.tagName() in setOf("h2", "h3", "h4")) {
-                flush()
-                currentRows = mutableListOf()
-                val heading = element.text().replace("\\s+".toRegex(), " ").trim()
-                currentName = Regex("^(.+?)\\s+\\d+\\s*只$").find(heading)?.groupValues?.get(1)?.trim()
-            } else {
-                val row = element.text().replace("\\s+".toRegex(), " ").trim()
-                val codeInRow = codePattern.find(row)?.groupValues?.get(1)
-                if (codeInRow != null && (row.contains("封板") || row.contains("炸板"))) {
-                    currentRows.add(row)
-                    currentName?.let { codesByConcept.getOrPut(it) { linkedSetOf() }.add(codeInRow) }
+        // Walk the DOM in document order instead of assuming the site always uses
+        // h2/h3/h4 + tr. Some responsive layouts render stock rows as div/list items.
+        // Only accept the smallest element containing both a six-digit code and a
+        // board status, so nested wrappers are not counted multiple times.
+        val elements = doc.getAllElements()
+        for (element in elements) {
+            val heading = element.text().replace("\\s+".toRegex(), " ").trim()
+            if (element.tagName() in setOf("h1", "h2", "h3", "h4") ||
+                Regex("^.+?\\s+\\d+\\s*只$").matches(heading)) {
+                val parsedName = Regex("^(.+?)\\s+\\d+\\s*只$").find(heading)
+                    ?.groupValues?.get(1)?.trim()
+                if (!parsedName.isNullOrBlank()) {
+                    flush()
+                    currentRows = mutableListOf()
+                    currentName = parsedName
                 }
+                continue
+            }
+
+            val row = heading
+            val codeInRow = codePattern.find(row)?.groupValues?.get(1) ?: continue
+            if (!row.contains("封板") && !row.contains("炸板")) continue
+            val hasMatchingChild = element.children().any { child ->
+                val childText = child.text()
+                codePattern.containsMatchIn(childText) &&
+                    (childText.contains("封板") || childText.contains("炸板"))
+            }
+            if (hasMatchingChild) continue
+            if (currentName != null && currentRows.none { codePattern.find(it)?.groupValues?.get(1) == codeInRow }) {
+                currentRows.add(row)
+                codesByConcept.getOrPut(currentName!!) { linkedSetOf() }.add(codeInRow)
             }
         }
         flush()
