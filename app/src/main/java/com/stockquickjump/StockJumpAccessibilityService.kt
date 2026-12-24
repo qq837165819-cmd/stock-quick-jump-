@@ -2,31 +2,48 @@ package com.stockquickjump
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Bundle
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 
 class StockJumpAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var attempted = false
-    private var lastWechatJumpAt = 0L
-    private var lastWechatCode: String? = null
+    private var lastJumpAt = 0L
+    private var lastCode: String? = null
+    private var lastOcrAt = 0L
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
-        val packageName = event.packageName?.toString() ?: return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
 
-        // 微信长按消息时，尝试从长按目标节点读取股票名称或代码。
-        if (packageName == "com.tencent.mm" &&
-            event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
-            handleWechatLongPress(event)
+        // 任意应用的文字长按：微信、淘股吧及其他支持无障碍文本的页面。
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
+            handleTextLongPress(event)
             return
         }
 
-        // 切换到同花顺后，继续执行自动搜索。
-        if (packageName != "com.hexin.plat.android") return
+        // 图片/图片卡片点击后，截取当前屏幕做中文 OCR。
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && isImageNode(event.source)) {
+            requestOcrScreenshot()
+            return
+        }
+
+        // 切换到同花顺后，自动执行搜索。
+        if (pkg != "com.hexin.plat.android") return
         val code = getSharedPreferences("jump", MODE_PRIVATE)
             .getString("pending_code", null) ?: return
         if (attempted) return
@@ -34,30 +51,64 @@ class StockJumpAccessibilityService : AccessibilityService() {
         handler.postDelayed({ runSearch(code) }, 900)
     }
 
-    private fun handleWechatLongPress(event: AccessibilityEvent) {
+    private fun handleTextLongPress(event: AccessibilityEvent) {
         val candidates = mutableListOf<String>()
         event.text?.forEach { candidates.add(it?.toString().orEmpty()) }
         event.contentDescription?.toString()?.let { candidates.add(it) }
+        event.source?.let { collectNodeText(it, candidates, 0) }
+        val found = candidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()
+            ?: return
+        jumpToStock(found.second)
+    }
 
-        val source = event.source
-        if (source != null) {
-            source.text?.toString()?.let { candidates.add(it) }
-            source.contentDescription?.toString()?.let { candidates.add(it) }
-            // 某些微信版本把文字放在长按节点的子节点中。
-            collectNodeText(source, candidates, 0)
-        }
+    private fun isImageNode(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+        val cls = node.className?.toString().orEmpty()
+        val desc = node.contentDescription?.toString().orEmpty()
+        return cls.contains("Image", ignoreCase = true) ||
+            cls.contains("Photo", ignoreCase = true) ||
+            desc.contains("图片") || desc.contains("照片")
+    }
 
-        val found = candidates.asSequence()
-            .mapNotNull { StockResolver.resolve(it) }
-            .firstOrNull() ?: return
-
+    private fun requestOcrScreenshot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (found.second == lastWechatCode && now - lastWechatJumpAt < 1800) return
-        lastWechatCode = found.second
-        lastWechatJumpAt = now
+        if (now - lastOcrAt < 1800) return
+        lastOcrAt = now
+        // 等待图片预览/详情页完成打开，再读取屏幕。
+        handler.postDelayed({
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        val bitmap = Bitmap.wrapHardwareBuffer(
+                            result.hardwareBuffer, result.colorSpace
+                        )?.copy(Bitmap.Config.ARGB_8888, false)
+                        result.hardwareBuffer.close()
+                        if (bitmap == null) return
+                        val image = InputImage.fromBitmap(bitmap, 0)
+                        textRecognizer.process(image)
+                            .addOnSuccessListener { visionText ->
+                                val recognized = visionText.text
+                                val found = StockResolver.resolve(recognized)
+                                if (found != null) jumpToStock(found.second)
+                            }
+                            .addOnCompleteListener { bitmap.recycle() }
+                    }
 
+                    override fun onFailure(errorCode: Int) {
+                        // 屏幕捕获失败时不打断用户当前操作。
+                    }
+                })
+        }, 650)
+    }
+
+    private fun jumpToStock(code: String) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (code == lastCode && now - lastJumpAt < 1800) return
+        lastCode = code
+        lastJumpAt = now
         getSharedPreferences("jump", MODE_PRIVATE).edit()
-            .putString("pending_code", found.second).apply()
+            .putString("pending_code", code).apply()
         val launch = packageManager.getLaunchIntentForPackage("com.hexin.plat.android")
             ?: return
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -65,11 +116,11 @@ class StockJumpAccessibilityService : AccessibilityService() {
     }
 
     private fun collectNodeText(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
-        if (depth >= 2) return
+        if (depth >= 3) return
+        node.text?.toString()?.let { out.add(it) }
+        node.contentDescription?.toString()?.let { out.add(it) }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            child.text?.toString()?.let { out.add(it) }
-            child.contentDescription?.toString()?.let { out.add(it) }
             collectNodeText(child, out, depth + 1)
         }
     }
