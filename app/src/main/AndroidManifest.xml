@@ -1,9 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries><package android:name="com.hexin.plat.android"/></queries>
     <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="股票快跳" android:allowBackup="false">
-        <activity android:name=".ProcessTextActivity" android:exported="true" android:label="打开同花顺">
+        <activity android:name=".ProcessTextActivity" android:exported="true" android:label="股票快跳">
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
