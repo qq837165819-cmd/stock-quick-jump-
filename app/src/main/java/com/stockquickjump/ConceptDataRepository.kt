@@ -1,8 +1,12 @@
 package com.stockquickjump
 
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 data class ConceptStat(
@@ -27,6 +31,13 @@ object ConceptDataRepository {
     private val executor = Executors.newSingleThreadExecutor()
     private val codePattern = Regex("(?<!\\d)(\\d{6})(?!\\d)")
     private val boardPattern = Regex("(?:\\d+天)?(\\d+)板")
+    private val sectionCountPattern = Regex("^(.+?)\\s+\\d+\\s*只$")
+    private val statusPattern = Regex("封板|炸板|涨停")
+
+    private data class SectionData(
+        val codes: LinkedHashSet<String> = linkedSetOf(),
+        val rows: LinkedHashMap<String, String> = linkedMapOf()
+    )
 
     fun load(code: String, callback: (StockConceptResult?) -> Unit) {
         executor.execute {
@@ -38,92 +49,108 @@ object ConceptDataRepository {
     private fun fetch(code: String): StockConceptResult? {
         val conn = (URL("https://www.kanpanba.com/limit").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 10000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            connectTimeout = 12000
+            readTimeout = 15000
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+            )
             setRequestProperty("Accept", "text/html,application/xhtml+xml")
+            setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
         }
         val html = try {
+            if (conn.responseCode !in 200..299) return null
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally { conn.disconnect() }
+        } finally {
+            conn.disconnect()
+        }
 
         val doc = Jsoup.parse(html)
-        val allConcepts = mutableListOf<ConceptStat>()
-        val codesByConcept = linkedMapOf<String, MutableSet<String>>()
-        var currentName: String? = null
-        var currentRows = mutableListOf<String>()
+        val sections = linkedMapOf<String, SectionData>()
+        var currentSection: String? = null
+        val allElements = doc.getAllElements()
 
-        fun flush() {
-            val name = currentName ?: return
-            if (currentRows.isEmpty()) return
+        fun normalizedText(element: Element): String =
+            element.text().replace("\\s+".toRegex(), " ").trim()
+
+        fun containsStockRecord(element: Element): Boolean {
+            val text = normalizedText(element)
+            if (!codePattern.containsMatchIn(text) || !statusPattern.containsMatchIn(text)) return false
+            // Keep the smallest DOM node that still contains both the stock code
+            // and its status. Descendant checks avoid selecting a whole table/card.
+            return element.children().none { containsStockRecord(it) }
+        }
+
+        for (element in allElements) {
+            val rowText = normalizedText(element)
+            val isHeadingTag = element.tagName() in setOf("h1", "h2", "h3", "h4")
+            val parsedSection = sectionCountPattern.find(rowText)?.groupValues?.getOrNull(1)?.trim()
+            if (isHeadingTag || parsedSection != null) {
+                if (!parsedSection.isNullOrBlank()) currentSection = parsedSection
+                continue
+            }
+
+            val section = currentSection ?: continue
+            if (!containsStockRecord(element)) continue
+            val stockCode = codePattern.find(rowText)?.groupValues?.getOrNull(1) ?: continue
+            val sectionData = sections.getOrPut(section) { SectionData() }
+            // A stock is counted once per concept even if the responsive page
+            // contains duplicate desktop/mobile markup.
+            if (stockCode !in sectionData.codes) {
+                sectionData.codes.add(stockCode)
+                sectionData.rows[stockCode] = rowText
+            }
+        }
+
+        if (sections.isEmpty()) return null
+
+        val stats = sections.map { (name, data) ->
             var sealed = 0
             var broken = 0
             var maxBoard = 0
             val ladder = linkedMapOf<Int, Int>()
-            for (row in currentRows) {
+            data.rows.values.forEach { row ->
                 val board = boardPattern.find(row)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: if (row.contains("首板")) 1 else 0
-                if (row.contains("炸板")) {
-                    broken++
-                } else if (row.contains("封板")) {
-                    sealed++
-                    if (board > 0) ladder[board] = (ladder[board] ?: 0) + 1
-                    if (board > maxBoard) maxBoard = board
+                when {
+                    row.contains("炸板") -> broken++
+                    row.contains("封板") || row.contains("涨停") -> {
+                        sealed++
+                        if (board > 0) ladder[board] = (ladder[board] ?: 0) + 1
+                        if (board > maxBoard) maxBoard = board
+                    }
                 }
             }
-            allConcepts.add(ConceptStat(name, sealed, broken, maxBoard, ladder))
+            ConceptStat(name, sealed, broken, maxBoard, ladder)
         }
 
-        // Walk the DOM in document order instead of assuming the site always uses
-        // h2/h3/h4 + tr. Some responsive layouts render stock rows as div/list items.
-        // Only accept the smallest element containing both a six-digit code and a
-        // board status, so nested wrappers are not counted multiple times.
-        val elements = doc.getAllElements()
-        for (element in elements) {
-            val heading = element.text().replace("\\s+".toRegex(), " ").trim()
-            if (element.tagName() in setOf("h1", "h2", "h3", "h4") ||
-                Regex("^.+?\\s+\\d+\\s*只$").matches(heading)) {
-                val parsedName = Regex("^(.+?)\\s+\\d+\\s*只$").find(heading)
-                    ?.groupValues?.get(1)?.trim()
-                if (!parsedName.isNullOrBlank()) {
-                    flush()
-                    currentRows = mutableListOf()
-                    currentName = parsedName
-                }
-                continue
-            }
-
-            val row = heading
-            val codeInRow = codePattern.find(row)?.groupValues?.get(1) ?: continue
-            if (!row.contains("封板") && !row.contains("炸板")) continue
-            val hasMatchingChild = element.children().any { child ->
-                val childText = child.text()
-                codePattern.containsMatchIn(childText) &&
-                    (childText.contains("封板") || childText.contains("炸板"))
-            }
-            if (hasMatchingChild) continue
-            if (currentName != null && currentRows.none { codePattern.find(it)?.groupValues?.get(1) == codeInRow }) {
-                currentRows.add(row)
-                codesByConcept.getOrPut(currentName!!) { linkedSetOf() }.add(codeInRow)
-            }
+        stats.forEach { stat ->
+            stat.rank = 1 + stats.count { it.sealed > stat.sealed }
         }
-        flush()
-        if (allConcepts.isEmpty()) return null
-
-        allConcepts.forEach { stat ->
-            stat.rank = 1 + allConcepts.count { it.sealed > stat.sealed }
-        }
-        val matches = allConcepts.filter { code in (codesByConcept[it.name] ?: emptySet()) }
+        val matches = stats.filter { code in (sections[it.name]?.codes ?: emptySet()) }
         if (matches.isEmpty()) return null
 
-        val date = Regex("(20\\d{2}年\\d{1,2}月\\d{1,2}日)").find(doc.text())?.groupValues?.get(1)
-            ?: "当日"
-        val stockName = doc.select("tr").firstOrNull {
-            codePattern.find(it.text())?.groupValues?.get(1) == code
-        }?.select("td")?.firstOrNull()?.text()?.trim().orEmpty().ifBlank { "股票 $code" }
+        val pageText = doc.text()
+        val date = Regex("(20\\d{2}年\\d{1,2}月\\d{1,2}日)")
+            .find(pageText)?.groupValues?.get(1) ?: "当日"
+        val stockName = matches.asSequence()
+            .mapNotNull { sections[it.name]?.rows?.get(code) }
+            .map { row ->
+                row.substringBefore(code).trim()
+                    .replace(Regex("^【|】$"), "")
+                    .takeIf { it.isNotBlank() }
+            }
+            .firstOrNull() ?: doc.select("a").firstOrNull {
+                codePattern.find(it.attr("href"))?.groupValues?.getOrNull(1) == code
+            }?.text()?.trim().orEmpty().ifBlank { "股票 $code" }
+
         return StockConceptResult(
-            stockName, code, date, matches,
-            java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date())
+            stockName,
+            code,
+            date,
+            matches,
+            SimpleDateFormat("HH:mm", Locale.CHINA).format(Date())
         )
     }
 }
