@@ -20,5 +20,6 @@ android {
 }
 
 dependencies {
-    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'\n    implementation 'org.jsoup:jsoup:1.18.3'
+    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    implementation 'org.jsoup:jsoup:1.18.3'
 }
