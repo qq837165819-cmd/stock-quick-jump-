@@ -51,7 +51,32 @@ class StockJumpAccessibilityService : AccessibilityService() {
         }
 
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg != stockPackage) {
+            // Directly tapping a stock name/code in another app should work too.
+            // Only act when the clicked node (or its nearby text parent) resolves
+            // to a known A-share; ordinary text and unrelated links remain untouched.
             val source = event.source
+            val clickedText = mutableListOf<String>()
+            event.text?.forEach { clickedText.add(it?.toString().orEmpty()) }
+            event.contentDescription?.toString()?.let { clickedText.add(it) }
+            source?.let { node ->
+                collectNodeText(node, clickedText, 0)
+                var parent = node.parent
+                var depth = 0
+                while (parent != null && depth < 3) {
+                    parent.text?.toString()?.let { clickedText.add(it) }
+                    parent.contentDescription?.toString()?.let { clickedText.add(it) }
+                    parent = parent.parent
+                    depth++
+                }
+            }
+            val tappedStock = clickedText.asSequence()
+                .mapNotNull { StockResolver.resolve(it) }
+                .firstOrNull()
+            if (tappedStock != null) {
+                jumpToStock(tappedStock.second)
+                return
+            }
+
             if (isImageNodeInHierarchy(source) ||
                 (source != null && source.isClickable &&
                     source.text.isNullOrBlank() &&
