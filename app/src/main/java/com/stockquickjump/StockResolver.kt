@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
  */
 object StockResolver {
     @Volatile private var stocks: Map<String, String> = linkedMapOf(
-        "华亚智能" to "003043", "汉钟精机" to "002158", "中际旭创" to "300308",
+        "中重科技" to "603135", "华亚智能" to "003043", "汉钟精机" to "002158", "中际旭创" to "300308",
         "深南电路" to "002916", "新易盛" to "300502", "胜宏科技" to "300476",
         "东山精密" to "002384", "启明星辰" to "002439", "北方华创" to "002371",
         "瑞芯微" to "603893", "天齐锂业" to "002466", "中矿资源" to "002738",
