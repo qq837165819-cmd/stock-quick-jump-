@@ -25,8 +25,8 @@ data class StockConceptResult(
 
 object ConceptDataRepository {
     private val executor = Executors.newSingleThreadExecutor()
-    private val codePattern = Regex("(?<!\\\\d)(\\\\d{6})(?!\\\\d)")
-    private val boardPattern = Regex("(?:\\\\d+天)?(\\\\d+)板")
+    private val codePattern = Regex("(?<!\\d)(\\d{6})(?!\\d)")
+    private val boardPattern = Regex("(?:\\d+天)?(\\d+)板")
 
     fun load(code: String, callback: (StockConceptResult?) -> Unit) {
         executor.execute {
@@ -78,10 +78,10 @@ object ConceptDataRepository {
             if (element.tagName() in setOf("h2", "h3", "h4")) {
                 flush()
                 currentRows = mutableListOf()
-                val heading = element.text().replace("\\\\s+".toRegex(), " ").trim()
-                currentName = Regex("^(.+?)\\\\s+\\\\d+\\\\s*只$").find(heading)?.groupValues?.get(1)?.trim()
+                val heading = element.text().replace("\\s+".toRegex(), " ").trim()
+                currentName = Regex("^(.+?)\\s+\\d+\\s*只$").find(heading)?.groupValues?.get(1)?.trim()
             } else {
-                val row = element.text().replace("\\\\s+".toRegex(), " ").trim()
+                val row = element.text().replace("\\s+".toRegex(), " ").trim()
                 val codeInRow = codePattern.find(row)?.groupValues?.get(1)
                 if (codeInRow != null && (row.contains("封板") || row.contains("炸板"))) {
                     currentRows.add(row)
@@ -98,7 +98,7 @@ object ConceptDataRepository {
         val matches = allConcepts.filter { code in (codesByConcept[it.name] ?: emptySet()) }
         if (matches.isEmpty()) return null
 
-        val date = Regex("(20\\\\d{2}年\\\\d{1,2}月\\\\d{1,2}日)").find(doc.text())?.groupValues?.get(1)
+        val date = Regex("(20\\d{2}年\\d{1,2}月\\d{1,2}日)").find(doc.text())?.groupValues?.get(1)
             ?: "当日"
         val stockName = doc.select("tr").firstOrNull {
             codePattern.find(it.text())?.groupValues?.get(1) == code
