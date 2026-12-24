@@ -18,7 +18,7 @@ class MainActivity : Activity() {
         }
         layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.5.3"
+            text = "股票快跳 0.6.0"
         })
         layout.addView(TextView(this).apply {
             textSize = 14f
