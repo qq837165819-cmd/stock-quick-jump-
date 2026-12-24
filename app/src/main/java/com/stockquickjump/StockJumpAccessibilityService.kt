@@ -38,6 +38,8 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
+        // In Tonghuashun, a tap on the stock title is reserved for the concept
+        // overlay. It must never be interpreted as an external stock-search request.
         if (pkg == stockPackage && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             handleTonghuashunTitleClick(event)
         }
@@ -48,7 +50,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg != stockPackage) {
             val source = event.source
             if (isImageNodeInHierarchy(source) ||
                 (source != null && source.isClickable &&
@@ -59,37 +61,48 @@ class StockJumpAccessibilityService : AccessibilityService() {
             }
         }
 
-        // When Tonghuashun is already one pane of split-screen, continue the workflow
-        // in that window instead of relaunching the app and disturbing the layout.
-        if (pkg == stockPackage) {
+        // Only start an externally requested search when Tonghuashun is opened or
+        // brought to the foreground. Never start searching because the user tapped
+        // something inside Tonghuashun (especially the stock title).
+        if (pkg == stockPackage &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val code = getSharedPreferences("jump", MODE_PRIVATE)
                 .getString("pending_code", null) ?: return
             if (attempted) return
             attempted = true
-            handler.postDelayed({ runSearch(code) }, 500)
+            handler.postDelayed({ runSearch(code) }, 650)
         }
     }
 
     private fun handleTonghuashunTitleClick(event: AccessibilityEvent) {
         val source = event.source ?: return
         val candidates = mutableListOf<String>()
-        source.text?.toString()?.let { candidates.add(it) }
-        source.contentDescription?.toString()?.let { candidates.add(it) }
+        event.text?.forEach { candidates.add(it?.toString().orEmpty()) }
+        event.contentDescription?.toString()?.let { candidates.add(it) }
+
+        // Tonghuashun versions expose the title differently: sometimes the clickable
+        // node itself is empty and the stock name/code sits on a parent or child.
+        collectNodeText(source, candidates, 0)
         var parent = source.parent
         var depth = 0
-        while (parent != null && depth < 2) {
-            parent.text?.toString()?.let { candidates.add(it) }
-            parent.contentDescription?.toString()?.let { candidates.add(it) }
+        while (parent != null && depth < 5) {
+            collectNodeText(parent, candidates, 0)
             parent = parent.parent
             depth++
         }
-        val found = candidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull() ?: return
+
+        val found = candidates.asSequence()
+            .mapNotNull { StockResolver.resolve(it) }
+            .distinctBy { it.second }
+            .firstOrNull() ?: return
+
         val now = android.os.SystemClock.elapsedRealtime()
         if (found.second == lastConceptCode && now - lastConceptAt < 2500) return
         lastConceptCode = found.second
         lastConceptAt = now
         ConceptDataRepository.load(found.second) { result ->
             if (result != null) conceptOverlay.show(result)
+            else conceptOverlay.showLookupFailed(found.first, found.second)
         }
     }
 
