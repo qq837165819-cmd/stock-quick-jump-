@@ -25,8 +25,8 @@ data class StockConceptResult(
 
 object ConceptDataRepository {
     private val executor = Executors.newSingleThreadExecutor()
-    private val codePattern = Regex("(?<!\\d)(\\d{6})(?!\\d)")
-    private val boardPattern = Regex("(?:\\d+天)?(\\d+)板")
+    private val codePattern = Regex("(?<!\\\\d)(\\\\d{6})(?!\\\\d)")
+    private val boardPattern = Regex("(?:\\\\d+天)?(\\\\d+)板")
 
     fun load(code: String, callback: (StockConceptResult?) -> Unit) {
         executor.execute {
@@ -49,6 +49,7 @@ object ConceptDataRepository {
 
         val doc = Jsoup.parse(html)
         val allConcepts = mutableListOf<ConceptStat>()
+        val codesByConcept = linkedMapOf<String, MutableSet<String>>()
         var currentName: String? = null
         var currentRows = mutableListOf<String>()
 
@@ -73,51 +74,38 @@ object ConceptDataRepository {
             allConcepts.add(ConceptStat(name, sealed, broken, maxBoard, ladder))
         }
 
-        // The source page groups stock rows under concept headings. Keep the
-        // parser tolerant of markup changes by reading heading and table-row text.
         for (element in doc.select("h2,h3,h4,tr")) {
             if (element.tagName() in setOf("h2", "h3", "h4")) {
                 flush()
                 currentRows = mutableListOf()
-                val heading = element.text().replace("\\s+".toRegex(), " ").trim()
-                val match = Regex("^(.+?)\\s+\\d+\\s*只$").find(heading)
-                currentName = match?.groupValues?.get(1)?.trim()
+                val heading = element.text().replace("\\\\s+".toRegex(), " ").trim()
+                currentName = Regex("^(.+?)\\\\s+\\\\d+\\\\s*只$").find(heading)?.groupValues?.get(1)?.trim()
             } else {
-                val row = element.text().replace("\\s+".toRegex(), " ").trim()
-                if (codePattern.containsMatchIn(row) && (row.contains("封板") || row.contains("炸板"))) {
+                val row = element.text().replace("\\\\s+".toRegex(), " ").trim()
+                val codeInRow = codePattern.find(row)?.groupValues?.get(1)
+                if (codeInRow != null && (row.contains("封板") || row.contains("炸板"))) {
                     currentRows.add(row)
+                    currentName?.let { codesByConcept.getOrPut(it) { linkedSetOf() }.add(codeInRow) }
                 }
             }
         }
         flush()
-
         if (allConcepts.isEmpty()) return null
+
         allConcepts.forEach { stat ->
             stat.rank = 1 + allConcepts.count { it.sealed > stat.sealed }
         }
-        val matches = allConcepts.filter { stat ->
-            // Find the requested code in the source table belonging to this concept.
-            val section = doc.select("h2,h3,h4").firstOrNull {
-                val heading = it.text().replace("\\s+".toRegex(), " ").trim()
-                heading.startsWith(stat.name) && heading.contains("只")
-            } ?: return@filter false
-            var node = section.nextElementSibling()
-            var found = false
-            while (node != null && node.tagName() !in setOf("h2", "h3", "h4")) {
-                if (node.select("tr").any { tr -> codePattern.find(tr.text())?.groupValues?.get(1) == code }) {
-                    found = true
-                    break
-                }
-                node = node.nextElementSibling()
-            }
-            found
-        }
+        val matches = allConcepts.filter { code in (codesByConcept[it.name] ?: emptySet()) }
         if (matches.isEmpty()) return null
 
-        val date = Regex("(20\\d{2}年\\d{1,2}月\\d{1,2}日)").find(doc.text())?.groupValues?.get(1)
+        val date = Regex("(20\\\\d{2}年\\\\d{1,2}月\\\\d{1,2}日)").find(doc.text())?.groupValues?.get(1)
             ?: "当日"
-        val stockName = doc.select("tr").firstOrNull { codePattern.find(it.text())?.groupValues?.get(1) == code }
-            ?.select("td")?.firstOrNull()?.text()?.trim().orEmpty().ifBlank { "股票 $code" }
-        return StockConceptResult(stockName, code, date, matches, java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date()))
+        val stockName = doc.select("tr").firstOrNull {
+            codePattern.find(it.text())?.groupValues?.get(1) == code
+        }?.select("td")?.firstOrNull()?.text()?.trim().orEmpty().ifBlank { "股票 $code" }
+        return StockConceptResult(
+            stockName, code, date, matches,
+            java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date())
+        )
     }
 }
