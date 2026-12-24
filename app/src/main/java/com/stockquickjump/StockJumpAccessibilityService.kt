@@ -3,7 +3,6 @@ package com.stockquickjump
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.ColorSpace
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,24 +24,30 @@ class StockJumpAccessibilityService : AccessibilityService() {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        StockResolver.initialize(applicationContext)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
-        // 任意应用的文字长按：微信、淘股吧及其他支持无障碍文本的页面。
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
-            handleTextLongPress(event)
+        // Long-press plus text-selection events cover more editors/readers (e.g. WPS).
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
+            handleTextEvent(event)
             return
         }
 
-        // 图片/图片卡片点击后，截取当前屏幕做中文 OCR。
+        // A tap on a photo/image can open a viewer; OCR the resulting screen.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && isImageNode(event.source)) {
             requestOcrScreenshot()
             return
         }
 
-        // 切换到同花顺后，自动执行搜索。
+        // Once the stock app becomes active, perform its search workflow.
         if (pkg != "com.hexin.plat.android") return
         val code = getSharedPreferences("jump", MODE_PRIVATE)
             .getString("pending_code", null) ?: return
@@ -51,11 +56,23 @@ class StockJumpAccessibilityService : AccessibilityService() {
         handler.postDelayed({ runSearch(code) }, 900)
     }
 
-    private fun handleTextLongPress(event: AccessibilityEvent) {
+    private fun handleTextEvent(event: AccessibilityEvent) {
         val candidates = mutableListOf<String>()
         event.text?.forEach { candidates.add(it?.toString().orEmpty()) }
         event.contentDescription?.toString()?.let { candidates.add(it) }
-        event.source?.let { collectNodeText(it, candidates, 0) }
+        event.beforeText?.toString()?.let { candidates.add(it) }
+        event.source?.let { source ->
+            collectNodeText(source, candidates, 0)
+            // Some editors expose the selected text only on a parent text node.
+            var parent = source.parent
+            var depth = 0
+            while (parent != null && depth < 3) {
+                parent.text?.toString()?.let { candidates.add(it) }
+                parent.contentDescription?.toString()?.let { candidates.add(it) }
+                parent = parent.parent
+                depth++
+            }
+        }
         val found = candidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()
             ?: return
         jumpToStock(found.second)
@@ -67,7 +84,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val desc = node.contentDescription?.toString().orEmpty()
         return cls.contains("Image", ignoreCase = true) ||
             cls.contains("Photo", ignoreCase = true) ||
-            desc.contains("图片") || desc.contains("照片")
+            desc.contains("图片") || desc.contains("照片") || desc.contains("相册")
     }
 
     private fun requestOcrScreenshot() {
@@ -75,30 +92,23 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastOcrAt < 1800) return
         lastOcrAt = now
-        // 等待图片预览/详情页完成打开，再读取屏幕。
         handler.postDelayed({
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(result: ScreenshotResult) {
-                        val bitmap = Bitmap.wrapHardwareBuffer(
-                            result.hardwareBuffer, result.colorSpace
-                        )?.copy(Bitmap.Config.ARGB_8888, false)
-                        result.hardwareBuffer.close()
-                        if (bitmap == null) return
-                        val image = InputImage.fromBitmap(bitmap, 0)
-                        textRecognizer.process(image)
-                            .addOnSuccessListener { visionText ->
-                                val recognized = visionText.text
-                                val found = StockResolver.resolve(recognized)
-                                if (found != null) jumpToStock(found.second)
-                            }
-                            .addOnCompleteListener { bitmap.recycle() }
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        // 屏幕捕获失败时不打断用户当前操作。
-                    }
-                })
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    val bitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        ?.copy(Bitmap.Config.ARGB_8888, false)
+                    result.hardwareBuffer.close()
+                    if (bitmap == null) return
+                    textRecognizer.process(InputImage.fromBitmap(bitmap, 0))
+                        .addOnSuccessListener { visionText ->
+                            StockResolver.resolve(visionText.text)?.let { jumpToStock(it.second) }
+                        }
+                        .addOnCompleteListener { bitmap.recycle() }
+                }
+                override fun onFailure(errorCode: Int) {
+                    // The app may block screenshots; leave the current screen untouched.
+                }
+            })
         }, 650)
     }
 
@@ -107,16 +117,14 @@ class StockJumpAccessibilityService : AccessibilityService() {
         if (code == lastCode && now - lastJumpAt < 1800) return
         lastCode = code
         lastJumpAt = now
-        getSharedPreferences("jump", MODE_PRIVATE).edit()
-            .putString("pending_code", code).apply()
-        val launch = packageManager.getLaunchIntentForPackage("com.hexin.plat.android")
-            ?: return
+        getSharedPreferences("jump", MODE_PRIVATE).edit().putString("pending_code", code).apply()
+        val launch = packageManager.getLaunchIntentForPackage("com.hexin.plat.android") ?: return
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         startActivity(launch)
     }
 
     private fun collectNodeText(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
-        if (depth >= 3) return
+        if (depth >= 5) return
         node.text?.toString()?.let { out.add(it) }
         node.contentDescription?.toString()?.let { out.add(it) }
         for (i in 0 until node.childCount) {
@@ -127,21 +135,21 @@ class StockJumpAccessibilityService : AccessibilityService() {
 
     private fun runSearch(code: String) {
         val root = rootInActiveWindow ?: run { attempted = false; return }
-        val candidates = listOf("搜索", "搜股票", "查找")
+        val labels = listOf("搜索", "搜股票", "查找")
         var searchNode: AccessibilityNodeInfo? = null
-        for (label in candidates) {
+        for (label in labels) {
             val nodes = root.findAccessibilityNodeInfosByText(label)
             searchNode = nodes.firstOrNull { it.isClickable } ?: nodes.firstOrNull()
             if (searchNode != null) break
         }
         if (searchNode != null) {
-            var n: AccessibilityNodeInfo? = searchNode
-            while (n != null && !n.isClickable) n = n.parent
-            n?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            var clickable: AccessibilityNodeInfo? = searchNode
+            while (clickable != null && !clickable.isClickable) clickable = clickable.parent
+            clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
         handler.postDelayed({
-            val r = rootInActiveWindow
-            val edit = findEditable(r)
+            val currentRoot = rootInActiveWindow
+            val edit = findEditable(currentRoot)
             if (edit != null) {
                 edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
