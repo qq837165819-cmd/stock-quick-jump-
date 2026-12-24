@@ -20,6 +20,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
     private var lastJumpAt = 0L
     private var lastCode: String? = null
     private var lastOcrAt = 0L
+    private val stockPackage = "com.hexin.plat.android"
     private val textRecognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -34,16 +35,12 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
-        // Long-press plus text-selection events cover more editors/readers (e.g. WPS).
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
             handleTextEvent(event)
             return
         }
 
-        // Image taps are not consistently exposed as ImageView: many apps wrap photos
-        // in clickable containers. Inspect the clicked node, its ancestors and descendants.
-        // Also OCR textless clickable nodes as a fallback for photo cards/viewers.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             val source = event.source
             if (isImageNodeInHierarchy(source) ||
@@ -55,13 +52,15 @@ class StockJumpAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Once the stock app becomes active, perform its search workflow.
-        if (pkg != "com.hexin.plat.android") return
-        val code = getSharedPreferences("jump", MODE_PRIVATE)
-            .getString("pending_code", null) ?: return
-        if (attempted) return
-        attempted = true
-        handler.postDelayed({ runSearch(code) }, 900)
+        // When Tonghuashun is already one pane of split-screen, continue the workflow
+        // in that window instead of relaunching the app and disturbing the layout.
+        if (pkg == stockPackage) {
+            val code = getSharedPreferences("jump", MODE_PRIVATE)
+                .getString("pending_code", null) ?: return
+            if (attempted) return
+            attempted = true
+            handler.postDelayed({ runSearch(code) }, 500)
+        }
     }
 
     private fun handleTextEvent(event: AccessibilityEvent) {
@@ -71,7 +70,6 @@ class StockJumpAccessibilityService : AccessibilityService() {
         event.beforeText?.toString()?.let { candidates.add(it) }
         event.source?.let { source ->
             collectNodeText(source, candidates, 0)
-            // Some editors expose the selected text only on a parent text node.
             var parent = source.parent
             var depth = 0
             while (parent != null && depth < 3) {
@@ -133,9 +131,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
                         }
                         .addOnCompleteListener { bitmap.recycle() }
                 }
-                override fun onFailure(errorCode: Int) {
-                    // The app may block screenshots; leave the current screen untouched.
-                }
+                override fun onFailure(errorCode: Int) { }
             })
         }, 650)
     }
@@ -146,9 +142,29 @@ class StockJumpAccessibilityService : AccessibilityService() {
         lastCode = code
         lastJumpAt = now
         getSharedPreferences("jump", MODE_PRIVATE).edit().putString("pending_code", code).apply()
-        val launch = packageManager.getLaunchIntentForPackage("com.hexin.plat.android") ?: return
+
+        val existingRoot = findTonghuashunRoot()
+        if (existingRoot != null) {
+            attempted = true
+            handler.postDelayed({ runSearch(code) }, 250)
+            return
+        }
+
+        attempted = false
+        val launch = packageManager.getLaunchIntentForPackage(stockPackage) ?: return
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         startActivity(launch)
+    }
+
+    // AccessibilityService.windows exposes the individual panes on supported Android builds.
+    private fun findTonghuashunRoot(): AccessibilityNodeInfo? {
+        try {
+            for (window in windows) {
+                val root = window.root ?: continue
+                if (root.packageName?.toString() == stockPackage) return root
+            }
+        } catch (_: Exception) { }
+        return rootInActiveWindow?.takeIf { it.packageName?.toString() == stockPackage }
     }
 
     private fun collectNodeText(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
@@ -161,46 +177,111 @@ class StockJumpAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun clickableAncestor(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        var current = node
+        var depth = 0
+        while (current != null && depth < 6) {
+            if (current.isClickable) return current
+            current = current.parent
+            depth++
+        }
+        return null
+    }
+
     private fun runSearch(code: String) {
-        val root = rootInActiveWindow ?: run { attempted = false; return }
+        val root = findTonghuashunRoot() ?: run { attempted = false; return }
+        val editAlreadyVisible = findEditable(root)
+        if (editAlreadyVisible != null) {
+            enterSearchCode(code)
+            return
+        }
+
         val labels = listOf("搜索", "搜股票", "查找")
         var searchNode: AccessibilityNodeInfo? = null
         for (label in labels) {
             val nodes = root.findAccessibilityNodeInfosByText(label)
-            searchNode = nodes.firstOrNull { it.isClickable } ?: nodes.firstOrNull()
+            searchNode = nodes.firstOrNull { clickableAncestor(it) != null } ?: nodes.firstOrNull()
             if (searchNode != null) break
         }
-        if (searchNode != null) {
-            var clickable: AccessibilityNodeInfo? = searchNode
-            while (clickable != null && !clickable.isClickable) clickable = clickable.parent
-            clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val clickTarget = clickableAncestor(searchNode) ?: searchNode
+        if (clickTarget == null || !clickTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            attempted = false
+            return
         }
-        handler.postDelayed({
-            val currentRoot = rootInActiveWindow
-            val edit = findEditable(currentRoot)
-            if (edit != null) {
-                edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code)
-                })
-                handler.postDelayed({ clickCodeResult(code) }, 700)
-            } else {
-                attempted = false
-            }
-        }, 600)
+        handler.postDelayed({ enterSearchCode(code) }, 650)
+    }
+
+    private fun enterSearchCode(code: String) {
+        val root = findTonghuashunRoot() ?: run { attempted = false; return }
+        val edit = findEditable(root)
+        if (edit == null) {
+            attempted = false
+            return
+        }
+        edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code)
+        })
+        handler.postDelayed({ clickCodeResult(code, 0) }, 900)
     }
 
     private fun findEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) return null
         if (node.isEditable) return node
-        for (i in 0 until node.childCount) findEditable(node.getChild(i))?.let { return it }
+        for (i in 0 until node.childCount) {
+            findEditable(node.getChild(i))?.let { return it }
+        }
         return null
     }
 
-    private fun clickCodeResult(code: String) {
-        val root = rootInActiveWindow ?: run { attempted = false; return }
+    private fun clickCodeResult(code: String, retry: Int) {
+        val root = findTonghuashunRoot() ?: run { attempted = false; return }
         val nodes = root.findAccessibilityNodeInfosByText(code)
-        nodes.firstOrNull { it.isClickable }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val matching = nodes.firstOrNull {
+            it.text?.toString()?.contains(code) == true ||
+                it.contentDescription?.toString()?.contains(code) == true
+        }
+        val target = clickableAncestor(matching) ?: matching
+        if (target == null || !target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            if (retry < 5) {
+                handler.postDelayed({ clickCodeResult(code, retry + 1) }, 450)
+            } else {
+                attempted = false
+            }
+            return
+        }
+
+        // Selecting the matching quote row opens its stock detail. Then explicitly
+        // choose the 日K tab so the workflow ends on the daily candlestick chart.
+        handler.postDelayed({ selectDailyKline(0) }, 1100)
+    }
+
+    private fun selectDailyKline(retry: Int) {
+        val root = findTonghuashunRoot()
+        if (root == null) {
+            finishWorkflow()
+            return
+        }
+        val labels = listOf("日K", "日线")
+        for (label in labels) {
+            val nodes = root.findAccessibilityNodeInfosByText(label)
+            val node = nodes.firstOrNull()
+            val target = clickableAncestor(node) ?: node
+            if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                finishWorkflow()
+                return
+            }
+        }
+        // Some versions open the quote detail directly on the daily K-line view and
+        // do not expose the selected tab as a clickable accessibility node.
+        if (retry < 4) {
+            handler.postDelayed({ selectDailyKline(retry + 1) }, 500)
+        } else {
+            finishWorkflow()
+        }
+    }
+
+    private fun finishWorkflow() {
         getSharedPreferences("jump", MODE_PRIVATE).edit().remove("pending_code").apply()
         attempted = false
     }
