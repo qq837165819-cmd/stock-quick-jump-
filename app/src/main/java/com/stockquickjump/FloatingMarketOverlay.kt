@@ -226,12 +226,17 @@ class FloatingMarketOverlay(
         val root = basePanel("市场情绪 · 全市场")
         val market = sentiment
         val consecutiveLimitDowns = market?.limitDownStocks?.filter { it.boards >= 2 }.orEmpty()
-        if (consecutiveLimitDowns.isNotEmpty()) {
+        root.addView(TextView(service).apply {
+            text = "连续跌停 · 2板及以上（${consecutiveLimitDowns.size}只）"
+            textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(3), 0, dp(4))
+        })
+        if (consecutiveLimitDowns.isEmpty()) {
             root.addView(TextView(service).apply {
-                text = "连续跌停 · 2板及以上（${consecutiveLimitDowns.size}只）"
-                textSize = 14f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(3), 0, dp(4))
+                text = "暂无连续两个跌停及以上的股票"
+                textSize = 11f; setTextColor(Color.LTGRAY); setPadding(0, 0, 0, dp(5))
             })
+        } else {
             consecutiveLimitDowns.take(15).forEach { stock ->
                 addClickableStock(root, stock.name, stock.code, "${stock.boards}连跌停", showReason = false)
             }
