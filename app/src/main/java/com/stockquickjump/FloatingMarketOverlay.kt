@@ -285,7 +285,13 @@ class FloatingMarketOverlay(
                 val trade = live.lastTradePrice?.let { p ->
                     "最近成交：$p × ${live.lastTradeQuantity ?: 0.0}（${live.lastTradeSide ?: "方向未知"}）"
                 } ?: "最近成交：等待逐笔推送"
-                "连接：${live.connection}\n最新价：$price\n买盘前五档合计：$bid（变化 $bidDelta）\n卖盘前五档合计：$ask（变化 $askDelta）\n买卖盘量比：$ratio\n主动买量累计：${String.format(java.util.Locale.CHINA, "%.0f", live.buyVolume)}  主动卖量累计：${String.format(java.util.Locale.CHINA, "%.0f", live.sellVolume)}\n$trade"
+                val bidLevels = live.bids.take(5).mapIndexed { i, level ->
+                    "买${i + 1} ${String.format(java.util.Locale.CHINA, "%.2f", level.price)}×${String.format(java.util.Locale.CHINA, "%.0f", level.quantity)}"
+                }.joinToString("  ")
+                val askLevels = live.asks.take(5).mapIndexed { i, level ->
+                    "卖${i + 1} ${String.format(java.util.Locale.CHINA, "%.2f", level.price)}×${String.format(java.util.Locale.CHINA, "%.0f", level.quantity)}"
+                }.joinToString("  ")
+                "连接：${live.connection}\n最新价：$price\n买盘五档：${bidLevels.ifBlank { "暂无" }}\n卖盘五档：${askLevels.ifBlank { "暂无" }}\n买盘合计：$bid（变化 $bidDelta）\n卖盘合计：$ask（变化 $askDelta）\n买卖盘量比：$ratio\n主动买量累计：${String.format(java.util.Locale.CHINA, "%.0f", live.buyVolume)}  主动卖量累计：${String.format(java.util.Locale.CHINA, "%.0f", live.sellVolume)}\n$trade"
             }
             root.addView(TextView(service).apply {
                 text = liveText
