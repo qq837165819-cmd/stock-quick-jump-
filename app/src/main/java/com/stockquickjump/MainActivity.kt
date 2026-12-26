@@ -18,11 +18,11 @@ class MainActivity : Activity() {
         }
         layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.9.2"
+            text = "股票快跳 0.9.3"
         })
         layout.addView(TextView(this).apply {
             textSize = 14f
-            text = "市场情绪独立展示；买入直接打开看盘吧，卖出直接打开乐咕乐股连板天梯。悬浮按钮可拖动，返回可回到原应用。"
+            text = "买入弹窗展示看盘吧板块全量股票；卖出弹窗展示乐咕乐股昨日涨停股今日表现。市场情绪、悬浮拖动及返回功能保持独立。"
         })
         layout.addView(TextView(this).apply {
             textSize = 13f
