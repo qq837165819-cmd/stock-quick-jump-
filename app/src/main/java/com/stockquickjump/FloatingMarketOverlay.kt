@@ -424,10 +424,18 @@ class FloatingMarketOverlay(
                 textSize = 12f; setTextColor(Color.rgb(255, 211, 120)); setPadding(dp(8), dp(5), dp(8), dp(5))
             })
             root.addView(TextView(service).apply {
-                text = if (matched == null) "板块前排：暂无可靠匹配"
-                    else "板块前排：${leaders.joinToString("、") { "${it.name} ${if (it.boards > 0) it.boards.toString() + "板" else "首板"}（${it.status}）" }}"
-                textSize = 12f; setTextColor(Color.WHITE); setPadding(dp(8), dp(4), dp(8), dp(5))
+                text = "板块前排（点击名称跳转同花顺日K）"
+                textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE); setPadding(dp(8), dp(4), dp(8), dp(2))
             })
+            if (leaders.isEmpty()) {
+                root.addView(TextView(service).apply {
+                    text = "暂无可靠匹配"; textSize = 12f; setTextColor(Color.LTGRAY)
+                })
+            } else leaders.forEach { leader ->
+                addClickableStock(root, leader.name, leader.code,
+                    "${if (leader.boards > 0) leader.boards.toString() + "板" else "首板"} · ${leader.status}")
+            }
 
             root.addView(TextView(service).apply {
                 text = "二、当前个股诊断"
