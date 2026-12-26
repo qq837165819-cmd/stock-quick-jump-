@@ -131,7 +131,9 @@ object LadderDataRepository {
                 breadth?.groupValues?.getOrNull(2)?.toIntOrNull(),
                 breadth?.groupValues?.getOrNull(3)?.toIntOrNull()
             )
-        }.sortedWith(compareByDescending<SectorLadder> { it.sealed }\n            .thenByDescending { it.stocks.map { s -> s.boards }.distinct().size }\n            .thenByDescending { it.stocks.maxOfOrNull { s -> s.boards } ?: 0 })
+        }.sortedWith(compareByDescending<SectorLadder> { it.sealed }
+            .thenByDescending { it.stocks.map { s -> s.boards }.distinct().size }
+            .thenByDescending { it.stocks.maxOfOrNull { s -> s.boards } ?: 0 })
 
         return LadderSnapshot(date, java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date()), sectors, allStocks)
     }
