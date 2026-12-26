@@ -289,14 +289,13 @@ class StockJumpAccessibilityService : AccessibilityService() {
                 result.hardwareBuffer.close()
                 if (bitmap == null) return
 
-                // Based on the stable quote header position: exclude the status bar
-                // and all quote rows; retain the centered name/code title area.
+                // Portrait Tonghuashun quote header: the name and code are immediately
+                // below the status bar (about 5.5%-10% of the full screenshot height).
+                // Do not use the old 17%-39% crop: that lands in the quote/price area.
                 val left = (bitmap.width * 0.28f).toInt().coerceIn(0, bitmap.width - 1)
                 val right = (bitmap.width * 0.76f).toInt().coerceIn(left + 1, bitmap.width)
-                // The actual Tonghuashun title and its six-digit code sit lower
-                // than the previous crop. Include both rows, but exclude quote data below.
-                val top = (bitmap.height * 0.17f).toInt().coerceIn(0, bitmap.height - 1)
-                val bottom = (bitmap.height * 0.39f).toInt().coerceIn(top + 1, bitmap.height)
+                val top = (bitmap.height * 0.045f).toInt().coerceIn(0, bitmap.height - 1)
+                val bottom = (bitmap.height * 0.12f).toInt().coerceIn(top + 1, bitmap.height)
                 val strip = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
                 bitmap.recycle()
 
