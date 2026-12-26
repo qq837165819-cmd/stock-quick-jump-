@@ -22,6 +22,7 @@ class FloatingMarketOverlay(
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
     private var sentiment: MarketSentimentSnapshot? = null
+    private var liveSnapshot: TickDbLiveSnapshot? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var mode: PanelMode = PanelMode.CLOSED
     private var rendering = false
@@ -185,6 +186,13 @@ class FloatingMarketOverlay(
         closePanel()
         mode = PanelMode.SELL
         renderSellPanel()
+        val stock = currentStock()
+        if (stock != null) {
+            TickDbRealtimeRepository.start(service, stock.second) { live ->
+                liveSnapshot = live
+                if (mode == PanelMode.SELL) renderSellPanel()
+            }
+        }
         if (snapshot == null) loadData()
     }
 
@@ -260,7 +268,33 @@ class FloatingMarketOverlay(
             })
 
             root.addView(TextView(service).apply {
-                text = "三、买入确认 / 卖出风险（实时条件）"
+                text = "三、实时盘口与成交（TickDB）"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(5))
+            })
+            val live = liveSnapshot
+            val liveText = if (live == null) {
+                "等待实时数据连接……"
+            } else {
+                val price = live.lastPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
+                val bid = String.format(java.util.Locale.CHINA, "%.0f", live.bidQuantity)
+                val ask = String.format(java.util.Locale.CHINA, "%.0f", live.askQuantity)
+                val ratio = live.bidAskRatio?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
+                val bidDelta = live.bidChangePercent?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "等待第二次盘口"
+                val askDelta = live.askChangePercent?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "等待第二次盘口"
+                val trade = live.lastTradePrice?.let { p ->
+                    "最近成交：$p × ${live.lastTradeQuantity ?: 0.0}（${live.lastTradeSide ?: "方向未知"}）"
+                } ?: "最近成交：等待逐笔推送"
+                "连接：${live.connection}\n最新价：$price\n买盘前五档合计：$bid（变化 $bidDelta）\n卖盘前五档合计：$ask（变化 $askDelta）\n买卖盘量比：$ratio\n主动买量累计：${String.format(java.util.Locale.CHINA, "%.0f", live.buyVolume)}  主动卖量累计：${String.format(java.util.Locale.CHINA, "%.0f", live.sellVolume)}\n$trade"
+            }
+            root.addView(TextView(service).apply {
+                text = liveText
+                textSize = 12f; setTextColor(Color.rgb(150, 215, 245)); setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
+            })
+
+            root.addView(TextView(service).apply {
+                text = "四、买入确认 / 卖出风险（实时观察条件）"
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(10), 0, dp(5))
             })
@@ -343,6 +377,8 @@ class FloatingMarketOverlay(
 
     private fun closePanel() {
         refreshHandler.removeCallbacks(periodicRefresh)
+        TickDbRealtimeRepository.stop()
+        liveSnapshot = null
         removePanelView()
         mode = PanelMode.CLOSED
     }
