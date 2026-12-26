@@ -24,6 +24,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
     private var lastJumpAt = 0L
     private var lastCode: String? = null
     private var lastOcrAt = 0L
+    @Volatile private var lastTitleOcrStock: Pair<String, String>? = null
     private var lastExternalPackage: String? = null
     private var returnPackage: String? = null
     private var lastSelectedStock: Pair<String, String>? = null
@@ -95,6 +96,16 @@ class StockJumpAccessibilityService : AccessibilityService() {
                 requestOcrScreenshot()
                 return
             }
+        }
+
+        // OCR only the fixed quote-title strip while Tonghuashun is visible.
+        // Some versions draw the title as a canvas, so accessibility text is empty.
+        if (pkg == stockPackage && event.eventType in setOf(
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_SCROLLED
+            )) {
+            requestTitleStripOcr()
         }
 
         // Only start an externally requested search when Tonghuashun is opened or
@@ -201,7 +212,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
         return titleCandidates.asSequence()
             .mapNotNull { StockResolver.resolve(it) }
             .distinctBy { it.second }
-            .firstOrNull()
+            .firstOrNull() ?: lastTitleOcrStock
     }
 
     private fun handleTextEvent(event: AccessibilityEvent) {
@@ -255,6 +266,47 @@ class StockJumpAccessibilityService : AccessibilityService() {
             return false
         }
         return hasImageChild(node, 0)
+    }
+
+
+    /**
+     * Reads only the fixed stock-title band shown at the top of Tonghuashun.
+     * This avoids matching unrelated stock names in watchlists or quote lists.
+     */
+    private fun requestTitleStripOcr() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastOcrAt < 1400L) return
+        lastOcrAt = now
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                val bitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                    ?.copy(Bitmap.Config.ARGB_8888, false)
+                result.hardwareBuffer.close()
+                if (bitmap == null) return
+
+                // Based on the stable quote header position: exclude the status bar
+                // and all quote rows; retain the centered name/code title area.
+                val left = (bitmap.width * 0.28f).toInt().coerceIn(0, bitmap.width - 1)
+                val right = (bitmap.width * 0.76f).toInt().coerceIn(left + 1, bitmap.width)
+                val top = (bitmap.height * 0.095f).toInt().coerceIn(0, bitmap.height - 1)
+                val bottom = (bitmap.height * 0.235f).toInt().coerceIn(top + 1, bitmap.height)
+                val strip = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
+                bitmap.recycle()
+
+                textRecognizer.process(InputImage.fromBitmap(strip, 0))
+                    .addOnSuccessListener { visionText ->
+                        // Resolve by the company name or six-digit code visible in
+                        // the title strip. The downstream ladder lookup still uses
+                        // the resolved stock name to match Kanpanba's name-only list.
+                        val found = StockResolver.resolve(visionText.text)
+                        if (found != null) lastTitleOcrStock = found
+                    }
+                    .addOnCompleteListener { strip.recycle() }
+            }
+
+            override fun onFailure(errorCode: Int) { }
+        })
     }
 
     private fun requestOcrScreenshot() {
