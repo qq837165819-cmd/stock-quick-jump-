@@ -116,6 +116,7 @@ class FloatingMarketOverlay(
 
     private fun renderMarketPanel() {
         if (mode != PanelMode.MARKET || rendering) return
+        removePanelView()
         rendering = true
         val root = basePanel("市场情绪 · 全市场")
         val market = sentiment
@@ -189,6 +190,7 @@ class FloatingMarketOverlay(
 
     private fun renderSellPanel() {
         if (mode != PanelMode.SELL || rendering) return
+        removePanelView()
         rendering = true
         val root = basePanel("卖出预警 · 当前股票")
         val stock = currentStock()
@@ -282,10 +284,14 @@ class FloatingMarketOverlay(
         }
     }
 
-    private fun closePanel() {
-        refreshHandler.removeCallbacks(periodicRefresh)
+    private fun removePanelView() {
         panel?.let { try { wm.removeView(it) } catch (_: Exception) { } }
         panel = null
+    }
+
+    private fun closePanel() {
+        refreshHandler.removeCallbacks(periodicRefresh)
+        removePanelView()
         mode = PanelMode.CLOSED
     }
 
