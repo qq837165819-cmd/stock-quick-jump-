@@ -281,15 +281,15 @@ class FloatingMarketOverlay(
                 val limit = live.limitUpPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
                 val seal = String.format(java.util.Locale.CHINA, "%.0f", live.sealQuantity)
                 val sealDelta = live.sealChangePercent?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "等待下一次采样"
-                val bidLevels = live.bids.joinToString("  ") { "买\${it.level} \${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×\${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
-                val askLevels = live.asks.joinToString("  ") { "卖\${it.level} \${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×\${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
+                val bidLevels = live.bids.joinToString("  ") { "买${it.level} ${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
+                val askLevels = live.asks.joinToString("  ") { "卖${it.level} ${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
                 val sealStatus = when {
                     live.isSealed && live.sealChangePercent != null && live.sealChangePercent <= -20.0 -> "封单明显减少，注意开板风险"
                     live.isSealed && live.sealChangePercent != null && live.sealChangePercent < -5.0 -> "封单有所减少，继续观察"
                     live.isSealed -> "当前封板，观察封单变化"
                     else -> "当前未处于涨停封板状态"
                 }
-                "数据源：\${live.source} · \${live.updatedAt}\\n最新价：$price  涨停价：$limit\\n状态：$sealStatus\\n封单量：$seal 手（变化 $sealDelta）\\n买盘五档：\${bidLevels.ifBlank { "暂无" }}\\n卖盘五档：\${askLevels.ifBlank { "暂无" }}\\n买五档合计：\${String.format(java.util.Locale.CHINA, "%.0f", live.bidTotal)} 手  卖五档合计：\${String.format(java.util.Locale.CHINA, "%.0f", live.askTotal)} 手"
+                "数据源：${live.source} · ${live.updatedAt}\n最新价：$price  涨停价：$limit\n状态：$sealStatus\n封单量：$seal 手（变化 $sealDelta）\n买盘五档：${bidLevels.ifBlank { "暂无" }}\n卖盘五档：${askLevels.ifBlank { "暂无" }}\n买五档合计：${String.format(java.util.Locale.CHINA, "%.0f", live.bidTotal)} 手  卖五档合计：${String.format(java.util.Locale.CHINA, "%.0f", live.askTotal)} 手"
             }
             root.addView(TextView(service).apply {
                 text = liveText
