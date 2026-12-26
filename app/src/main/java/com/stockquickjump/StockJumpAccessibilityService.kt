@@ -16,6 +16,7 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 
 class StockJumpAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
+    private val conceptOverlay by lazy { ConceptOverlay(this) }
     private val marketOverlay by lazy { FloatingMarketOverlay(this, { code -> jumpToStock(code) }, { detectCurrentStock() }) }
     private var lastConceptCode: String? = null
     private var lastConceptAt = 0L
