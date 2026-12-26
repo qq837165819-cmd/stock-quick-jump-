@@ -164,8 +164,8 @@ class FloatingMarketOverlay(
             if (label == "返") returnButton = button
         }
         addSideButton("市", Color.rgb(30, 105, 190)) { openMarketPanel() }
-        addSideButton("买", Color.rgb(38, 145, 105)) { openExternalPage("https://www.kanpanba.com/limit?utm_source=chatgpt.com") }
-        addSideButton("卖", Color.rgb(190, 75, 65)) { openExternalPage("https://www.legulegu.com/stockdata/limit-up-ladder") }
+        addSideButton("买", Color.rgb(38, 145, 105)) { openBuyPanel() }
+        addSideButton("卖", Color.rgb(190, 75, 65)) { openSellPanel() }
         addSideButton("返", Color.rgb(105, 105, 125)) { onReturnToSource() }
         returnButton?.visibility = View.GONE
         try { wm.addView(bar, params); bubble = bar } catch (_: Exception) { }
