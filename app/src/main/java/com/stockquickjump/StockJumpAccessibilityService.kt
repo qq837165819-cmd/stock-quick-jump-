@@ -16,7 +16,7 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 
 class StockJumpAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
-    private val conceptOverlay by lazy { ConceptOverlay(this) }
+    private val marketOverlay by lazy { FloatingMarketOverlay(this, { code -> jumpToStock(code) }, { detectCurrentStock() }) }
     private var lastConceptCode: String? = null
     private var lastConceptAt = 0L
     private var attempted = false
@@ -31,6 +31,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         StockResolver.initialize(applicationContext)
+        marketOverlay.attach()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -38,11 +39,8 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
-        // In Tonghuashun, a tap on the stock title is reserved for the concept
-        // overlay. It must never be interpreted as an external stock-search request.
-        if (pkg == stockPackage && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            handleTonghuashunTitleClick(event)
-        }
+        // Stock-title taps are no longer intercepted. The user opens the floating
+        // intelligence panel explicitly, preserving Tonghuashun original gestures.
 
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
@@ -161,6 +159,26 @@ class StockJumpAccessibilityService : AccessibilityService() {
             if (result != null) conceptOverlay.show(result)
             else conceptOverlay.showLookupFailed(found.first, found.second)
         }
+    }
+
+
+    private fun detectCurrentStock(): Pair<String, String>? {
+        val root = findTonghuashunRoot() ?: return null
+        val screenHeight = resources.displayMetrics.heightPixels
+        val candidates = mutableListOf<String>()
+        fun scan(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 18) return
+            val bounds = android.graphics.Rect()
+            node.getBoundsInScreen(bounds)
+            if (bounds.height() > 0 && bounds.top >= screenHeight * 0.02f &&
+                bounds.bottom <= screenHeight * 0.16f) {
+                node.text?.toString()?.let { candidates.add(it) }
+                node.contentDescription?.toString()?.let { candidates.add(it) }
+            }
+            for (i in 0 until node.childCount) scan(node.getChild(i), depth + 1)
+        }
+        scan(root, 0)
+        return candidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()
     }
 
     private fun handleTextEvent(event: AccessibilityEvent) {
