@@ -245,6 +245,7 @@ class FloatingMarketOverlay(
             })
         }
         showScrollable(root, dp(360))
+        rendering = false
     }
 
     private fun openSellPanel() {
