@@ -54,6 +54,8 @@ object MarketSentimentRepository {
     private val executor = Executors.newSingleThreadExecutor()
     private const val UT = "7eea3edcaed734bea9cbfc24409ed989"
     private const val REFERER = "https://quote.eastmoney.com/ztb/"
+    @Volatile private var breadthCache: Quad? = null
+    @Volatile private var breadthCacheAt = 0L
 
     fun load(callback: (MarketSentimentSnapshot?) -> Unit) {
         executor.execute {
@@ -160,30 +162,24 @@ object MarketSentimentRepository {
     }
 
     private fun fetchBreadth(): Quad? {
-        val fs = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048"
-        val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=6000&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$fs&fields=f12,f14,f3,f6"
-        val root = requestJson(url) ?: return null
-        val data = root.optJSONObject("data") ?: return null
-        val diff = data.opt("diff")
-        val rows = when (diff) {
-            is JSONArray -> diff
-            is JSONObject -> JSONArray().also { arr ->
-                val keys = diff.keys()
-                while (keys.hasNext()) arr.put(diff.optJSONObject(keys.next()))
-            }
-            else -> JSONArray()
+        val now = System.currentTimeMillis()
+        breadthCache?.let { cached ->
+            if (now - breadthCacheAt < 60_000L) return cached
         }
-        if (rows.length() == 0) return null
+
+        // Eastmoney's clist endpoint is capped at 100 rows per page.
+        // Read all A-share pages; counting only page 1 causes market breadth to be wrong.
+        val rows = fetchMarketRows("m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048")
+            ?: return null
         var up = 0
         var down = 0
         var flat = 0
         var amount = 0.0
-        for (i in 0 until rows.length()) {
-            val item = rows.optJSONObject(i) ?: continue
+        for (item in rows) {
             val pct = item.optDouble("f3", 0.0)
             val name = item.optString("f14", "")
-            // Breadth follows the common market-statistics convention: exclude ST
-            // from advancing/declining/flat counts, but retain ST turnover.
+            val code = item.optString("f12", "")
+            // Common convention: breadth excludes ST; turnover includes ST but excludes Beijing.
             if (!name.contains("ST", ignoreCase = true)) {
                 when {
                     pct > 0.0001 -> up++
@@ -191,9 +187,41 @@ object MarketSentimentRepository {
                     else -> flat++
                 }
             }
-            amount += item.optDouble("f6", 0.0)
+            val isBeijing = code.startsWith("4") || code.startsWith("8") ||
+                code.startsWith("92") || code.startsWith("83") || code.startsWith("87")
+            if (!isBeijing) amount += item.optDouble("f6", 0.0)
         }
-        return Quad(up, down, flat, amount / 100000000.0)
+        return Quad(up, down, flat, amount / 100000000.0).also {
+            breadthCache = it
+            breadthCacheAt = now
+        }
+    }
+
+    private fun fetchMarketRows(fs: String): List<JSONObject>? {
+        val result = mutableListOf<JSONObject>()
+        var page = 1
+        var total = Int.MAX_VALUE
+        while (result.size < total && page <= 70) {
+            val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$fs&fields=f12,f14,f3,f6"
+            val root = requestJson(url) ?: return null
+            val data = root.optJSONObject("data") ?: return null
+            total = data.optInt("total", result.size)
+            val diff = data.opt("diff")
+            val rows = when (diff) {
+                is JSONArray -> diff
+                is JSONObject -> JSONArray().also { arr ->
+                    val keys = diff.keys()
+                    while (keys.hasNext()) arr.put(diff.optJSONObject(keys.next()))
+                }
+                else -> JSONArray()
+            }
+            if (rows.length() == 0) break
+            for (i in 0 until rows.length()) {
+                rows.optJSONObject(i)?.let { result.add(it) }
+            }
+            page++
+        }
+        return result.takeIf { it.isNotEmpty() }
     }
 
     private data class Quad(val first: Int, val second: Int, val third: Int, val fourth: Double)
