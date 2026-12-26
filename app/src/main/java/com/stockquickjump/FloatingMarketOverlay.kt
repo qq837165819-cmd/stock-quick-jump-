@@ -276,6 +276,8 @@ class FloatingMarketOverlay(
             val live = liveSnapshot
             val liveText = if (live == null) {
                 "正在读取免费盘口数据……"
+            } else if (live.error != null) {
+                "免费行情暂不可用：${live.error}\n接口可能临时限流，稍后自动重试。"
             } else {
                 val price = live.lastPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
                 val limit = live.limitUpPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
