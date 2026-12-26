@@ -218,7 +218,7 @@ class FloatingMarketOverlay(
     }
 
     private fun renderMarketPanel() {
-        if (mode != PanelMode.MARKET || rendering) return
+        if (mode !in listOf(PanelMode.MARKET, PanelMode.BUY, PanelMode.SELL) || rendering) return
         removePanelView()
         rendering = true
         val root = basePanel("市场情绪 · 全市场")
