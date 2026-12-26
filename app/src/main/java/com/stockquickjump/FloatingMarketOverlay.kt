@@ -476,14 +476,8 @@ class FloatingMarketOverlay(
 
     private fun addLeaderWithIntraday(root: LinearLayout, leader: LadderStock, note: String) {
         addClickableStock(root, leader.name, leader.code, note, showReason = false)
-        val chart = IntradayChartView(service).apply {
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-            contentDescription = "${leader.name} 分时走势"
-        }
-        root.addView(chart, LinearLayout.LayoutParams(-1, dp(58)).apply {
-            leftMargin = dp(6); rightMargin = dp(6); bottomMargin = dp(5)
-        })
-        IntradayDataRepository.load(leader.code) { points -> chart.setPoints(points) }
+        // Intraday chart hidden until a dependable per-stock series is available.
+        // The supplied kanpanba page provides the limit-up/broken-board list and reasons.
     }
 
     private fun buySignal(code: String, ladderSectorName: String?): String {
