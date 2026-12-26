@@ -138,7 +138,7 @@ object MarketSentimentRepository {
     }
 
     private fun fetchBreadth(): Quad? {
-        val fs = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23"
+        val fs = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048"
         val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=6000&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$fs&fields=f12,f14,f3,f6"
         val root = requestJson(url) ?: return null
         val data = root.optJSONObject("data") ?: return null
