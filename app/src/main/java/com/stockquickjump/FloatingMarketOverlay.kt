@@ -552,7 +552,8 @@ class FloatingMarketOverlay(
     private fun showPanel(root: View, requestedHeight: Int) {
         val screenWidth = service.resources.displayMetrics.widthPixels
         val screenHeight = service.resources.displayMetrics.heightPixels
-        val panelWidth = minOf(dp(420), (screenWidth - dp(20)).coerceAtLeast(dp(1)))
+        // Keep a permanent clear strip on the right for the floating controls.
+        val panelWidth = minOf(dp(420), (screenWidth - dp(66)).coerceAtLeast(dp(1)))
         val panelHeight = minOf(requestedHeight, (screenHeight * 0.78f).toInt())
         val panelY = ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
         val params = WindowManager.LayoutParams(
@@ -561,7 +562,7 @@ class FloatingMarketOverlay(
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; x = 0; y = panelY }
+        ).apply { gravity = Gravity.TOP or Gravity.LEFT; x = dp(8); y = panelY }
         try {
             wm.addView(root, params)
             panel = root
