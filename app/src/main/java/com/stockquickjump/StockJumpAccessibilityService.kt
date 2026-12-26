@@ -17,13 +17,14 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 class StockJumpAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val conceptOverlay by lazy { ConceptOverlay(this) }
-    private val marketOverlay by lazy { FloatingMarketOverlay(this, { code -> jumpToStock(code) }, { detectCurrentStock() }) }
+    private val marketOverlay by lazy { FloatingMarketOverlay(this, { code -> jumpToStock(code) }, { detectCurrentStock() }, { returnToSourceApp() }) }
     private var lastConceptCode: String? = null
     private var lastConceptAt = 0L
     private var attempted = false
     private var lastJumpAt = 0L
     private var lastCode: String? = null
     private var lastOcrAt = 0L
+    private var lastExternalPackage: String? = null
     private val stockPackage = "com.hexin.plat.android"
     private val textRecognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
@@ -40,9 +41,10 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
-        // Show the three floating controls only inside Tonghuashun.
-        // Hide them in every other app so they never cover unrelated screens.
-        if (pkg == stockPackage) marketOverlay.attach() else marketOverlay.dismiss()
+        // Keep the controls pinned to the right in every app. A stock tap from
+        // WeChat/other apps must not remove the overlay before the user can read it.
+        marketOverlay.attach()
+        if (pkg != stockPackage) lastExternalPackage = pkg
 
         // Stock-title taps are no longer intercepted. The user opens the floating
         // intelligence panel explicitly, preserving Tonghuashun original gestures.
@@ -259,6 +261,22 @@ class StockJumpAccessibilityService : AccessibilityService() {
         }, 650)
     }
 
+    private fun returnToSourceApp() {
+        val source = lastExternalPackage
+        marketOverlay.setReturnVisible(false)
+        if (source.isNullOrBlank()) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(source)
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(launch)
+        } else {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        }
+    }
+
     private fun jumpToStock(code: String) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (code == lastCode && now - lastJumpAt < 1800) return
@@ -360,9 +378,16 @@ class StockJumpAccessibilityService : AccessibilityService() {
     private fun clickCodeResult(code: String, retry: Int) {
         val root = findTonghuashunRoot() ?: run { attempted = false; return }
         val nodes = root.findAccessibilityNodeInfosByText(code)
-        val matching = nodes.firstOrNull {
-            it.text?.toString()?.contains(code) == true ||
-                it.contentDescription?.toString()?.contains(code) == true
+        // Do not click the search EditText itself: it also contains the six-digit
+        // code and was previously mistaken for the quote result row.
+        val matching = nodes.firstOrNull { node ->
+            !node.isEditable &&
+                (node.text?.toString()?.contains(code) == true ||
+                    node.contentDescription?.toString()?.contains(code) == true) &&
+                clickableAncestor(node) != null
+        } ?: nodes.firstOrNull { node ->
+            !node.isEditable && (node.text?.toString()?.contains(code) == true ||
+                node.contentDescription?.toString()?.contains(code) == true)
         }
         val target = clickableAncestor(matching) ?: matching
         if (target == null || !target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -407,6 +432,8 @@ class StockJumpAccessibilityService : AccessibilityService() {
     private fun finishWorkflow() {
         getSharedPreferences("jump", MODE_PRIVATE).edit().remove("pending_code").apply()
         attempted = false
+        // The return shortcut appears only after the quote workflow has finished.
+        marketOverlay.setReturnVisible(true)
     }
 
     override fun onInterrupt() { attempted = false }
