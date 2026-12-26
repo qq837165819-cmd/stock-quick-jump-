@@ -461,10 +461,6 @@ class FloatingMarketOverlay(
                 background = GradientDrawable().apply { setColor(Color.rgb(48, 59, 73)); cornerRadius = dp(8).toFloat() }
             })
         }
-        root.addView(TextView(service).apply {
-            text = "数据边界：五档数据来自东方财富公开网页行情接口，APP 每 5 秒采样一次；接口可能延迟、限流或变更。封单量按涨停价买一挂单量估算，不是逐笔委托队列；数量减少可能来自成交或撤单，不能单凭它认定主力撤单。昨日梯队仅作历史背景，不代表实时板块强度。"
-            textSize = 11f; setTextColor(Color.rgb(255, 180, 120)); setPadding(0, dp(10), 0, dp(4))
-        })
         showScrollable(root, dp(620))
         rendering = false
     }
