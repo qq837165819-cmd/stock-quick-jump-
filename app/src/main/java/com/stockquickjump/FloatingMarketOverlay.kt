@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -19,6 +20,7 @@ class FloatingMarketOverlay(
 ) {
     private val wm = service.getSystemService(WindowManager::class.java)
     private var bubble: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
     private var sentiment: MarketSentimentSnapshot? = null
@@ -39,18 +41,77 @@ class FloatingMarketOverlay(
 
     private fun dp(v: Int) = (v * service.resources.displayMetrics.density).toInt()
 
+    private fun addClickableStock(root: LinearLayout, name: String, code: String, note: String = "") {
+        val row = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(3), dp(4), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(35, 47, 62))
+                cornerRadius = dp(7).toFloat()
+            }
+        }
+        val label = TextView(service).apply {
+            text = if (note.isBlank()) "$name  $code" else "$name  $code  $note"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setPadding(dp(3), dp(3), dp(4), dp(3))
+            setOnClickListener { onQuickJump(code) }
+        }
+        row.addView(label, LinearLayout.LayoutParams(0, dp(48), 1f))
+        val chart = LinearLayout(service).apply {
+            gravity = Gravity.CENTER
+            addView(TextView(service).apply {
+                text = "分时读取中"
+                textSize = 9f
+                setTextColor(Color.LTGRAY)
+            })
+        }
+        row.addView(chart, LinearLayout.LayoutParams(dp(112), dp(48)))
+        root.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply {
+            topMargin = dp(3)
+        })
+        MinuteLineRepository.load(code) { line ->
+            if (chart.parent != null) {
+                chart.removeAllViews()
+                if (line.points.size >= 2) {
+                    chart.addView(MinuteSparklineView(service, line),
+                        LinearLayout.LayoutParams(-1, -1))
+                } else {
+                    chart.addView(TextView(service).apply {
+                        text = "分时暂无"
+                        textSize = 9f
+                        setTextColor(Color.LTGRAY)
+                        gravity = Gravity.CENTER
+                    })
+                }
+            }
+        }
+    }
+
     fun attach() {
         if (bubble != null) return
         val bar = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(4), dp(3), dp(4))
+            alpha = 0.76f
             background = GradientDrawable().apply {
-                setColor(Color.rgb(22, 29, 40))
+                setColor(Color.argb(175, 22, 29, 40))
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.rgb(100, 120, 145))
+                setStroke(dp(1), Color.argb(150, 100, 120, 145))
             }
         }
+        val params = WindowManager.LayoutParams(
+            dp(42), dp(122), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.RIGHT or Gravity.TOP
+            x = dp(4)
+            y = (service.resources.displayMetrics.heightPixels - dp(122)) / 2
+        }
+        bubbleParams = params
         fun addSideButton(label: String, color: Int, action: () -> Unit) {
             val button = TextView(service).apply {
                 text = label
@@ -58,11 +119,47 @@ class FloatingMarketOverlay(
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
+                alpha = 0.82f
                 background = GradientDrawable().apply {
-                    setColor(color)
+                    setColor(Color.argb(205, Color.red(color), Color.green(color), Color.blue(color)))
                     cornerRadius = dp(14).toFloat()
                 }
-                setOnClickListener { action() }
+                var downX = 0f
+                var downY = 0f
+                var startX = 0
+                var startY = 0
+                var moved = false
+                setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = event.rawX
+                            downY = event.rawY
+                            startX = params.x
+                            startY = params.y
+                            moved = false
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = event.rawX - downX
+                            val dy = event.rawY - downY
+                            if (kotlin.math.abs(dx) > dp(5) || kotlin.math.abs(dy) > dp(5)) moved = true
+                            if (moved) {
+                                params.x = (startX - dx.toInt()).coerceIn(0,
+                                    service.resources.displayMetrics.widthPixels - dp(42))
+                                params.y = (startY + dy.toInt()).coerceIn(0,
+                                    service.resources.displayMetrics.heightPixels - dp(122))
+                                try { wm.updateViewLayout(bar, params) } catch (_: Exception) { }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!moved) action()
+                            true
+                        }
+                        MotionEvent.ACTION_CANCEL -> true
+                        else -> true
+                    }
+                }
             }
             val lp = LinearLayout.LayoutParams(dp(34), dp(34))
             if (bar.childCount > 0) lp.topMargin = dp(4)
@@ -71,12 +168,6 @@ class FloatingMarketOverlay(
         addSideButton("市", Color.rgb(30, 105, 190)) { openMarketPanel() }
         addSideButton("买", Color.rgb(38, 145, 105)) { openBuyPanel() }
         addSideButton("卖", Color.rgb(190, 75, 65)) { openSellPanel() }
-
-        val params = WindowManager.LayoutParams(
-            dp(42), dp(122), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL; x = dp(4) }
         try { wm.addView(bar, params); bubble = bar } catch (_: Exception) { }
     }
 
@@ -175,22 +266,36 @@ class FloatingMarketOverlay(
             })
             market.sectors.take(10).forEach { sector ->
                 root.addView(TextView(service).apply {
-                    val leaders = sector.stocks.take(5).joinToString("、") {
-                        it.name + if (it.boards > 1) "${it.boards}板" else "首板"
-                    }
-                    text = "${sector.name}  涨停${sector.limitUps}只\n$leaders"
-                    textSize = 12f; setTextColor(Color.rgb(255, 211, 120))
-                    setPadding(dp(8), dp(5), dp(8), dp(5))
+                    text = "${sector.name}  涨停${sector.limitUps}只"
+                    textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(255, 211, 120))
+                    setPadding(0, dp(7), 0, dp(2))
                 })
+                sector.stocks.take(5).forEach { stock ->
+                    addClickableStock(root, stock.name, stock.code,
+                        if (stock.boards > 1) "${stock.boards}板" else "首板")
+                }
             }
-            if (market.brokenStocks.isNotEmpty()) root.addView(TextView(service).apply {
-                text = "炸板观察：" + market.brokenStocks.take(12).joinToString("、") { it.name }
-                textSize = 11f; setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(5), 0, dp(5))
-            })
-            if (market.limitDownStocks.isNotEmpty()) root.addView(TextView(service).apply {
-                text = "跌停名单：" + market.limitDownStocks.take(10).joinToString("、") { it.name }
-                textSize = 11f; setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(3), 0, dp(5))
-            })
+            if (market.brokenStocks.isNotEmpty()) {
+                root.addView(TextView(service).apply {
+                    text = "炸板观察"
+                    textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(7), 0, dp(2))
+                })
+                market.brokenStocks.take(12).forEach { stock ->
+                    addClickableStock(root, stock.name, stock.code, "炸板")
+                }
+            }
+            if (market.limitDownStocks.isNotEmpty()) {
+                root.addView(TextView(service).apply {
+                    text = "跌停名单"
+                    textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(7), 0, dp(2))
+                })
+                market.limitDownStocks.take(10).forEach { stock ->
+                    addClickableStock(root, stock.name, stock.code, "跌停")
+                }
+            }
         }
         root.addView(TextView(service).apply {
             text = if (market == null) "数据尚未加载" else "${market.dateLabel} · 更新 ${market.updatedAt} · ${market.source}"
@@ -220,9 +325,10 @@ class FloatingMarketOverlay(
             })
         } else {
             root.addView(TextView(service).apply {
-                text = "${stock.first}（${stock.second}）"
+                text = "${stock.first}（${stock.second}） · 点击跳转K线"
                 textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(6), 0, dp(8))
+                setOnClickListener { onQuickJump(stock.second) }
             })
             val data = snapshot
             val matched = data?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == stock.second } }
@@ -234,10 +340,18 @@ class FloatingMarketOverlay(
                 textSize = 13f; setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(6), 0, dp(5))
             })
             root.addView(TextView(service).apply {
-                text = if (leaders.isEmpty()) "板块前排：暂无可靠数据"
-                    else "板块前排：${leaders.joinToString("、") { it.name }}"
-                textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(8))
+                text = "板块前排（点击名称跳转同花顺日K）"
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(3))
             })
+            if (leaders.isEmpty()) {
+                root.addView(TextView(service).apply {
+                    text = "暂无可靠数据"; textSize = 12f; setTextColor(Color.LTGRAY)
+                })
+            } else leaders.forEach { leader ->
+                addClickableStock(root, leader.name, leader.code,
+                    if (leader.boards > 1) "${leader.boards}板" else "首板")
+            }
             root.addView(TextView(service).apply {
                 text = "买入观察：板块前排保持强势、个股回落后承接持续、成交重新放大，并重新站回分时均价或关键压力位时，再观察是否形成有效买点。"
                 textSize = 12f; setTextColor(Color.rgb(130, 220, 165)); setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -275,9 +389,10 @@ class FloatingMarketOverlay(
             })
         } else {
             root.addView(TextView(service).apply {
-                text = "${stock.first}（${stock.second}）"
+                text = "${stock.first}（${stock.second}） · 点击跳转K线"
                 textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(6), 0, dp(8))
+                setOnClickListener { onQuickJump(stock.second) }
             })
             root.addView(Button(service).apply {
                 text = "快跳当前股"
@@ -439,6 +554,7 @@ class FloatingMarketOverlay(
         LadderDataRepository.load { result ->
             snapshot = result
             if (mode == PanelMode.SELL) renderSellPanel()
+            else if (mode == PanelMode.BUY) renderBuyPanel()
         }
     }
 
