@@ -530,24 +530,28 @@ class FloatingMarketOverlay(
     }
 
     private fun showScrollable(root: LinearLayout, maxHeight: Int) {
-        val scroll = ScrollView(service)
+        val scroll = ScrollView(service).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
         val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        // Keep the title/header fixed; only move the body into the scrolling area.
         while (root.childCount > 1) {
             val child = root.getChildAt(1)
             root.removeViewAt(1)
             content.addView(child)
         }
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, maxHeight))
-        showPanel(root, maxHeight + dp(58))
+        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+        // Use weight instead of a fixed body height. The previous fixed-height
+        // child could exceed the actual overlay window after display scaling,
+        // leaving the body clipped or apparently empty on some devices.
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        showPanel(root, maxHeight + dp(100))
     }
 
     private fun showPanel(root: View, requestedHeight: Int) {
         val screenWidth = service.resources.displayMetrics.widthPixels
         val screenHeight = service.resources.displayMetrics.heightPixels
-        // Keep the information panel in a predictable, fully visible central area.
-        // Anchoring it beside the right-side bubble could place most of it behind
-        // the system edge on devices with different display metrics.
         val panelWidth = minOf(dp(420), (screenWidth - dp(20)).coerceAtLeast(dp(1)))
         val panelHeight = minOf(requestedHeight, (screenHeight * 0.78f).toInt())
         val panelY = ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
@@ -558,7 +562,12 @@ class FloatingMarketOverlay(
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; x = 0; y = panelY }
-        try { wm.addView(root, params); panel = root } catch (_: Exception) { mode = PanelMode.CLOSED }
+        try {
+            wm.addView(root, params)
+            panel = root
+        } catch (_: Exception) {
+            mode = PanelMode.CLOSED
+        }
     }
 
     private fun loadMarketSentiment() {
