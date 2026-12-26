@@ -100,9 +100,10 @@ object LadderDataRepository {
                 ?: if (detail.contains("首板")) 1 else 0
             val status = when {
                 detail.contains("冲击失败") -> "冲击失败"
-                detail.contains("炸板") -> "炸板"
                 detail.contains("一字板") -> "一字板"
+                detail.contains("封板") && detail.contains("炸板") -> "封板（曾炸）"
                 detail.contains("封板") || board > 0 -> "封板"
+                detail.contains("炸板") -> "炸板"
                 else -> "观察"
             }
             val marketCap = Regex("总市值\\s*([0-9.]+)亿").find(detail)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
@@ -122,7 +123,7 @@ object LadderDataRepository {
             val firstDetail = ordered.firstOrNull()?.detail.orEmpty()
             val breadth = Regex("板块\\s*(\\d+)涨\\s*[·|/]\\s*(\\d+)跌(?:\\s*[·|/]\\s*(\\d+)平)?")
                 .find(firstDetail)
-            val sealed = ordered.count { it.status == "封板" || it.status == "一字板" }
+            val sealed = ordered.count { it.status == "封板" || it.status == "封板（曾炸）" || it.status == "一字板" }
             val broken = ordered.count { it.status == "炸板" || it.status == "冲击失败" }
             SectorLadder(
                 industry, ordered, sealed, broken,
@@ -130,7 +131,7 @@ object LadderDataRepository {
                 breadth?.groupValues?.getOrNull(2)?.toIntOrNull(),
                 breadth?.groupValues?.getOrNull(3)?.toIntOrNull()
             )
-        }.sortedWith(compareByDescending<SectorLadder> { it.sealed }.thenByDescending { it.stocks.maxOfOrNull { s -> s.boards } ?: 0 })
+        }.sortedWith(compareByDescending<SectorLadder> { it.sealed }\n            .thenByDescending { it.stocks.map { s -> s.boards }.distinct().size }\n            .thenByDescending { it.stocks.maxOfOrNull { s -> s.boards } ?: 0 })
 
         return LadderSnapshot(date, java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date()), sectors, allStocks)
     }
