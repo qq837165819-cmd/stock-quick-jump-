@@ -24,6 +24,7 @@ class FloatingMarketOverlay(
     private var sentiment: MarketSentimentSnapshot? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var expanded = false
+    private var renderingSentiment = false
     private val periodicRefresh = object : Runnable {
         override fun run() {
             if (!expanded) return
@@ -137,6 +138,13 @@ class FloatingMarketOverlay(
             textSize = 10f; setTextColor(Color.rgb(255, 180, 120)); setPadding(0, dp(3), 0, dp(4))
         })
         if (market != null) {
+            val firstBoard = market.limitUpStocks.count { it.boards <= 1 }
+            val secondBoard = market.limitUpStocks.count { it.boards == 2 }
+            val highBoard = market.limitUpStocks.count { it.boards >= 3 }
+            root.addView(TextView(service).apply {
+                text = "连板梯队：首板 $firstBoard 只 · 二板 $secondBoard 只 · 三板及以上 $highBoard 只"
+                textSize = 12f; setTextColor(Color.rgb(225, 232, 240)); setPadding(0, dp(4), 0, dp(5))
+            })
             root.addView(TextView(service).apply {
                 text = "板块涨停梯队（按东方财富行业归类）"
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
@@ -236,9 +244,14 @@ class FloatingMarketOverlay(
     }
 
     private fun loadMarketSentiment() {
+        if (renderingSentiment) return
         MarketSentimentRepository.load { result ->
             sentiment = result
-            if (expanded) openPanel()
+            if (expanded) {
+                renderingSentiment = true
+                openPanel()
+                renderingSentiment = false
+            }
         }
     }
 
