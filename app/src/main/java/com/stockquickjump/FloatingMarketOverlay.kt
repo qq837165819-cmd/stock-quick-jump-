@@ -80,7 +80,7 @@ class FloatingMarketOverlay(
 
         val stock = currentStock()
         root.addView(TextView(service).apply {
-            text = if (stock != null) "当前股票：\${stock.first}（\${stock.second}）" else "当前股票：暂未识别（可从同花顺分时/K线标题读取）"
+            text = if (stock != null) "当前股票：${stock.first}（${stock.second}）" else "当前股票：暂未识别（可从同花顺分时/K线标题读取）"
             textSize = 12f; setTextColor(Color.LTGRAY)
         })
         val actions = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
@@ -97,7 +97,7 @@ class FloatingMarketOverlay(
 
         val data = snapshot
         root.addView(TextView(service).apply {
-            text = if (data == null) "正在读取乐咕乐股连板天梯…" else "数据日期：\${data.dateLabel} · 更新 \${data.updatedAt}\\n按昨日收盘梯队排序；盘中异动需实时行情源支持。"
+            text = if (data == null) "正在读取乐咕乐股连板天梯…" else "数据日期：${data.dateLabel} · 更新 ${data.updatedAt}\\n按昨日收盘梯队排序；盘中异动需实时行情源支持。"
             textSize = 11f; setTextColor(Color.LTGRAY); setPadding(0, dp(4), 0, dp(8))
         })
 
@@ -115,19 +115,19 @@ class FloatingMarketOverlay(
                     setPadding(0, dp(8), 0, dp(8))
                 }
                 section.addView(TextView(service).apply {
-                    text = "\${sector.name}  ·  涨停\${sector.sealed} / 炸板及冲击失败\${sector.broken}  ·  涨\${sector.advancing ?: "-"} 跌\${sector.declining ?: "-"}"
+                    text = "${sector.name}  ·  涨停${sector.sealed} / 炸板及冲击失败${sector.broken}  ·  涨${sector.advancing ?: "-"} 跌${sector.declining ?: "-"}"
                     textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(255, 211, 120))
                 })
                 val leaders = sector.stocks.sortedWith(compareByDescending<LadderStock> { it.boards }.thenBy { it.sourceOrder }).take(4)
                 section.addView(TextView(service).apply {
-                    text = "前排监控：" + leaders.joinToString("  ") { "\${it.name} \${if (it.boards > 0) it.boards.toString() + "板" else "断板"}" }
+                    text = "前排监控：" + leaders.joinToString("  ") { "${it.name} ${if (it.boards > 0) it.boards.toString() + "板" else "断板"}" }
                     textSize = 12f; setTextColor(Color.WHITE)
                 })
                 val frontCodes = leaders.map { it.code }.toSet()
                 val middle = sector.stocks.filter { it.code !in frontCodes && it.marketCapYi != null }
                     .maxByOrNull { it.marketCapYi ?: 0.0 }
                 section.addView(TextView(service).apply {
-                    text = if (middle != null) "中军观察：\${middle.name}（总市值约\${middle.marketCapYi}亿）" else "中军观察：暂无可识别市值数据"
+                    text = if (middle != null) "中军观察：${middle.name}（总市值约${middle.marketCapYi}亿）" else "中军观察：暂无可识别市值数据"
                     textSize = 11f; setTextColor(Color.LTGRAY)
                 })
                 val warning = sector.stocks.filter { it.status == "炸板" || it.status == "冲击失败" }
