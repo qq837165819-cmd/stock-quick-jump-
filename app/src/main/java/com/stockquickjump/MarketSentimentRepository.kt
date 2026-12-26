@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -61,10 +62,29 @@ object MarketSentimentRepository {
         }
     }
 
+    private fun resolveTradingDate(): Triple<String, List<MarketPoolStock>?, Boolean> {
+        val formatter = SimpleDateFormat("yyyyMMdd", Locale.CHINA)
+        val calendar = Calendar.getInstance()
+        var lastCandidate = formatter.format(calendar.time)
+        for (offset in 0..10) {
+            val day = calendar.get(Calendar.DAY_OF_WEEK)
+            val candidate = formatter.format(calendar.time)
+            lastCandidate = candidate
+            if (day != Calendar.SATURDAY && day != Calendar.SUNDAY) {
+                val pool = runCatching { fetchPool("getTopicZTPool", candidate) }.getOrNull()
+                if (pool != null) return Triple(candidate, pool, offset > 0)
+            }
+            calendar.add(Calendar.DAY_OF_MONTH, -1)
+        }
+        return Triple(lastCandidate, null, true)
+    }
+
     private fun fetch(): MarketSentimentSnapshot {
-        val date = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
+        val dateResolution = resolveTradingDate()
+        val date = dateResolution.first
         val warnings = mutableListOf<String>()
-        val ztResult = runCatching { fetchPool("getTopicZTPool", date) }.getOrNull()
+        if (dateResolution.third) warnings.add("非交易日或当日无数据，已回退到最近可读取交易日")
+        val ztResult = dateResolution.second
         val dtResult = runCatching { fetchPool("getTopicDTPool", date) }.getOrNull()
         val zbResult = runCatching { fetchPool("getTopicZBPool", date) }.getOrNull()
         if (ztResult == null) warnings.add("涨停池读取失败")
@@ -91,7 +111,7 @@ object MarketSentimentRepository {
         return MarketSentimentSnapshot(
             dateLabel = "${date.substring(0,4)}-${date.substring(4,6)}-${date.substring(6,8)}",
             updatedAt = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date()),
-            source = "东方财富涨跌停专题池 + 全市场行情",
+            source = "东方财富涨跌停池 + 全市场行情（涨跌家数不含ST，成交额含ST）",
             advancing = breadth?.first,
             declining = breadth?.second,
             unchanged = breadth?.third,
@@ -121,7 +141,9 @@ object MarketSentimentRepository {
             val name = item.optString("n", "")
             if (code.isBlank() || name.isBlank()) continue
             val zttj = item.optJSONObject("zttj")
-            val boards = item.optInt("lbc", zttj?.optInt("ct", 0) ?: 0)
+            val boards = item.optInt("lbc", 0).takeIf { it > 0 }
+                ?: zttj?.optInt("ct", 0)?.takeIf { it > 0 }
+                ?: 1
             result.add(MarketPoolStock(
                 code = code,
                 name = name,
@@ -159,10 +181,15 @@ object MarketSentimentRepository {
         for (i in 0 until rows.length()) {
             val item = rows.optJSONObject(i) ?: continue
             val pct = item.optDouble("f3", 0.0)
-            when {
-                pct > 0.0001 -> up++
-                pct < -0.0001 -> down++
-                else -> flat++
+            val name = item.optString("f14", "")
+            // Breadth follows the common market-statistics convention: exclude ST
+            // from advancing/declining/flat counts, but retain ST turnover.
+            if (!name.contains("ST", ignoreCase = true)) {
+                when {
+                    pct > 0.0001 -> up++
+                    pct < -0.0001 -> down++
+                    else -> flat++
+                }
             }
             amount += item.optDouble("f6", 0.0)
         }
