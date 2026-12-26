@@ -519,7 +519,7 @@ class FloatingMarketOverlay(
         val bubbleRightOffset = bubbleParams?.x ?: dp(4)
         val bubbleLeft = screenWidth - bubbleRightOffset - dp(42)
         val bubbleOnRight = bubbleLeft + dp(21) > screenWidth / 2
-        val panelGravity = Gravity.TOP or if (bubbleOnRight) Gravity.RIGHT else Gravity.LEFT
+        val panelGravity = Gravity.TOP or (if (bubbleOnRight) Gravity.RIGHT else Gravity.LEFT)
         val panelX = if (bubbleOnRight) bubbleRightOffset + dp(50) else bubbleLeft + dp(50)
         val bubbleTop = bubbleParams?.y ?: ((screenHeight - dp(122)) / 2)
         val panelY = (bubbleTop + dp(61) - panelHeight / 2)
