@@ -265,21 +265,11 @@ class StockJumpAccessibilityService : AccessibilityService() {
 
     private fun returnToSourceApp() {
         marketOverlay.setReturnVisible(false)
-        // Do not relaunch the source app: its launcher intent resets it to the
-        // home/search screen. Unwind Tonghuashun's navigation stack instead,
-        // until Android exposes the exact app that was underneath it.
-        fun stepBack(count: Int) {
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            handler.postDelayed({
-                val activePackage = rootInActiveWindow?.packageName?.toString()
-                if (activePackage == stockPackage && count < 6) {
-                    stepBack(count + 1)
-                } else if (activePackage != null && activePackage != stockPackage) {
-                    lastExternalPackage = activePackage
-                }
-            }, 280)
-        }
-        stepBack(0)
+        // The stock app was opened above the originating app as a separate task.
+        // A single system Back returns to that previous task. Repeating Back can
+        // pop the source app too, which is why Build 79 sometimes exited Tonghuashun
+        // and then immediately exited the app underneath it.
+        performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
     private fun jumpToStock(code: String) {
