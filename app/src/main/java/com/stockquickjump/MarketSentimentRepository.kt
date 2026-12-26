@@ -64,14 +64,14 @@ object MarketSentimentRepository {
     private fun fetch(): MarketSentimentSnapshot {
         val date = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
         val warnings = mutableListOf<String>()
-        val ztResult = fetchPool("getTopicZTPool", date)
-        val dtResult = fetchPool("getTopicDTPool", date)
-        val zbResult = fetchPool("getTopicZBPool", date)
+        val ztResult = runCatching { fetchPool("getTopicZTPool", date) }.getOrNull()
+        val dtResult = runCatching { fetchPool("getTopicDTPool", date) }.getOrNull()
+        val zbResult = runCatching { fetchPool("getTopicZBPool", date) }.getOrNull()
         if (ztResult == null) warnings.add("涨停池读取失败")
         if (dtResult == null) warnings.add("跌停池读取失败")
         if (zbResult == null) warnings.add("炸板池读取失败")
 
-        val breadth = fetchBreadth()
+        val breadth = runCatching { fetchBreadth() }.getOrNull()
         if (breadth == null) warnings.add("全市场涨跌家数/成交额读取失败")
 
         val zt = ztResult.orEmpty()
@@ -113,7 +113,7 @@ object MarketSentimentRepository {
         val url = "https://push2ex.eastmoney.com/$endpoint?ut=$UT&dpt=wz.ztzt&Pageindex=0&pagesize=200&sort=fbt:asc&date=$date"
         val root = requestJson(url) ?: return null
         val data = root.optJSONObject("data") ?: return null
-        val pool = data.optJSONArray("pool") ?: return emptyList()
+        val pool = data.optJSONArray("pool") ?: return null
         val result = mutableListOf<MarketPoolStock>()
         for (i in 0 until pool.length()) {
             val item = pool.optJSONObject(i) ?: continue
