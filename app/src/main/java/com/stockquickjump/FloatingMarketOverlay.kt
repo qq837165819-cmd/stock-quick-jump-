@@ -32,7 +32,7 @@ class FloatingMarketOverlay(
 
     private val periodicRefresh = object : Runnable {
         override fun run() {
-            if (mode != PanelMode.MARKET) return
+            if (mode !in listOf(PanelMode.MARKET, PanelMode.BUY, PanelMode.SELL)) return
             loadMarketSentiment()
             refreshHandler.postDelayed(this, 30_000L)
         }
@@ -51,7 +51,7 @@ class FloatingMarketOverlay(
         return if (reason.isBlank() || reason == detail) "涨停原因：暂无公开归因" else "涨停原因：$reason"
     }
 
-    private fun addClickableStock(root: LinearLayout, name: String, code: String, note: String = "") {
+    private fun addClickableStock(root: LinearLayout, name: String, code: String, note: String = "", showReason: Boolean = true) {
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -69,7 +69,7 @@ class FloatingMarketOverlay(
             setTextColor(Color.WHITE)
             maxLines = 1
         })
-        row.addView(TextView(service).apply {
+        if (showReason) row.addView(TextView(service).apply {
             text = stockReason(code)
             textSize = 10f
             setTextColor(Color.rgb(190, 205, 220))
@@ -223,6 +223,17 @@ class FloatingMarketOverlay(
         rendering = true
         val root = basePanel("市场情绪 · 全市场")
         val market = sentiment
+        val consecutiveLimitDowns = market?.limitDownStocks?.filter { it.boards >= 2 }.orEmpty()
+        if (consecutiveLimitDowns.isNotEmpty()) {
+            root.addView(TextView(service).apply {
+                text = "连续跌停 · 2板及以上（${consecutiveLimitDowns.size}只）"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(3), 0, dp(4))
+            })
+            consecutiveLimitDowns.take(15).forEach { stock ->
+                addClickableStock(root, stock.name, stock.code, "${stock.boards}连跌停", showReason = false)
+            }
+        }
         val summaryText = if (market == null) "市场数据读取中……" else {
             val up = market.advancing?.toString() ?: "—"
             val down = market.declining?.toString() ?: "—"
@@ -245,7 +256,7 @@ class FloatingMarketOverlay(
             textSize = 10f; setTextColor(Color.rgb(255, 180, 120)); setPadding(0, dp(3), 0, dp(4))
         })
         if (market != null) {
-            val first = market.limitUpStocks.count { it.boards <= 1 }
+            val first = market.limitUpStocks.count { it.boards == 1 }
             val second = market.limitUpStocks.count { it.boards == 2 }
             val high = market.limitUpStocks.count { it.boards >= 3 }
             root.addView(TextView(service).apply {
@@ -266,7 +277,7 @@ class FloatingMarketOverlay(
                 })
                 sector.stocks.take(5).forEach { stock ->
                     addClickableStock(root, stock.name, stock.code,
-                        if (stock.boards > 1) "${stock.boards}板" else "首板")
+                        if (stock.boards > 1) "${stock.boards}板" else "首板", showReason = false)
                 }
             }
             if (market.brokenStocks.isNotEmpty()) {
@@ -276,7 +287,7 @@ class FloatingMarketOverlay(
                     setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(7), 0, dp(2))
                 })
                 market.brokenStocks.take(12).forEach { stock ->
-                    addClickableStock(root, stock.name, stock.code, "炸板")
+                    addClickableStock(root, stock.name, stock.code, "炸板", showReason = false)
                 }
             }
             if (market.limitDownStocks.isNotEmpty()) {
@@ -286,7 +297,8 @@ class FloatingMarketOverlay(
                     setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(7), 0, dp(2))
                 })
                 market.limitDownStocks.take(10).forEach { stock ->
-                    addClickableStock(root, stock.name, stock.code, "跌停")
+                    addClickableStock(root, stock.name, stock.code,
+                        if (stock.boards >= 2) "${stock.boards}连跌停" else "跌停", showReason = false)
                 }
             }
         }
@@ -303,6 +315,9 @@ class FloatingMarketOverlay(
         mode = PanelMode.BUY
         renderBuyPanel()
         if (snapshot == null) loadData()
+        if (sentiment == null) loadMarketSentiment()
+        refreshHandler.removeCallbacks(periodicRefresh)
+        refreshHandler.postDelayed(periodicRefresh, 30_000L)
     }
 
     private fun renderBuyPanel() {
@@ -347,8 +362,9 @@ class FloatingMarketOverlay(
                     if (leader.boards > 1) "${leader.boards}板" else "首板")
             }
             root.addView(TextView(service).apply {
-                text = "买入观察：板块前排保持强势、个股回落后承接持续、成交重新放大，并重新站回分时均价或关键压力位时，再观察是否形成有效买点。"
-                textSize = 12f; setTextColor(Color.rgb(130, 220, 165)); setPadding(dp(8), dp(8), dp(8), dp(8))
+                text = buySignal(stock.second, matched?.name)
+                textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(130, 220, 165)); setPadding(dp(8), dp(8), dp(8), dp(8))
                 background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
             })
         }
@@ -361,13 +377,16 @@ class FloatingMarketOverlay(
         mode = PanelMode.SELL
         renderSellPanel()
         if (snapshot == null) loadData()
+        if (sentiment == null) loadMarketSentiment()
+        refreshHandler.removeCallbacks(periodicRefresh)
+        refreshHandler.postDelayed(periodicRefresh, 30_000L)
     }
 
     private fun renderSellPanel() {
         if (mode != PanelMode.SELL || rendering) return
         removePanelView()
         rendering = true
-        val root = basePanel("买卖确认 · 当前股票")
+        val root = basePanel("卖出风险 · 当前股票")
         val stock = currentStock()
         if (stock == null) {
             root.addView(TextView(service).apply {
@@ -426,37 +445,57 @@ class FloatingMarketOverlay(
             }
 
             root.addView(TextView(service).apply {
-                text = "二、买入确认 / 卖出风险（实时观察条件）"
-                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                setPadding(0, dp(10), 0, dp(5))
-            })
-            val buyRules = "买入确认观察：①板块指数与涨停前排没有同步转弱；②个股炸板后回落幅度收敛、低位承接持续；③成交重新放大且主动买盘增强；④重新站回关键分时均价/压力位并出现有效回封。"
-            val sellRules = "卖出风险观察：①板块前排批量炸板或高标跳水；②个股反复开板、封单持续减少；③回落放量、反抽无量且弱于板块；④跌破分时均价后无法收回。"
-            root.addView(TextView(service).apply {
-                text = buyRules
-                textSize = 12f; setTextColor(Color.rgb(130, 220, 165)); setPadding(dp(8), dp(5), dp(8), dp(5))
-            })
-            root.addView(TextView(service).apply {
-                text = sellRules
-                textSize = 12f; setTextColor(Color.rgb(255, 150, 130)); setPadding(dp(8), dp(5), dp(8), dp(5))
-            })
-
-            val preliminary = when {
-                matched != null && matched.broken > matched.sealed && brokenLeaders >= 2 ->
-                    "初步倾向：板块/前排历史梯队偏弱，优先防范板块退潮；不是实时结论。"
-                matched != null && sealedLeaders > brokenLeaders && (target?.status == "炸板" || target?.status == "冲击失败") ->
-                    "初步倾向：板块历史梯队相对占优、个股曾炸板，列入个股分歧观察；是否洗盘尚不能确认。"
-                else -> "初步倾向：证据不足，暂不判定洗盘或退潮，等待实时信号。"
-            }
-            root.addView(TextView(service).apply {
-                text = preliminary
-                textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                text = sellSignal(stock.second, matched?.name)
+                textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(255, 150, 130))
                 setPadding(dp(8), dp(8), dp(8), dp(8))
                 background = GradientDrawable().apply { setColor(Color.rgb(48, 59, 73)); cornerRadius = dp(8).toFloat() }
             })
         }
         showScrollable(root, dp(620))
         rendering = false
+    }
+
+    private fun buySignal(code: String, ladderSectorName: String?): String {
+        val market = sentiment ?: return "买入确认：数据尚未取得，暂不确认。"
+        val limitDown = market.limitDownStocks.firstOrNull { it.code == code }
+        val broken = market.brokenStocks.firstOrNull { it.code == code }
+        val sealed = market.limitUpStocks.firstOrNull { it.code == code }
+        val sectorName = sealed?.industry?.takeIf { it.isNotBlank() && it != "--" }
+            ?: broken?.industry?.takeIf { it.isNotBlank() && it != "--" }
+            ?: ladderSectorName
+        val sectorSealed = market.limitUpStocks.count { it.industry == sectorName }
+        val sectorBroken = market.brokenStocks.count { it.industry == sectorName }
+        return when {
+            limitDown != null -> "买入确认：未通过｜当前跌停，先观察止跌与承接。"
+            broken != null -> "买入确认：未通过｜当前炸板，等待回封并确认板块不转弱。"
+            sealed != null -> "买入确认：不追已封涨停｜等待开板换手后的再次确认。"
+            sectorName != null && sectorSealed > sectorBroken && sectorSealed > 0 ->
+                "买入确认：观察｜板块涨停${sectorSealed}只、炸板${sectorBroken}只；个股仍需分时放量和承接确认。"
+            else -> "买入确认：未成立｜暂缺实时分时承接/均价数据，不把历史梯队当作买点。"
+        }
+    }
+
+    private fun sellSignal(code: String, ladderSectorName: String?): String {
+        val market = sentiment ?: return "卖出风险：数据尚未取得，暂不能判断。"
+        val limitDown = market.limitDownStocks.firstOrNull { it.code == code }
+        val broken = market.brokenStocks.firstOrNull { it.code == code }
+        val sealed = market.limitUpStocks.firstOrNull { it.code == code }
+        val sectorName = sealed?.industry?.takeIf { it.isNotBlank() && it != "--" }
+            ?: broken?.industry?.takeIf { it.isNotBlank() && it != "--" }
+            ?: ladderSectorName
+        val sectorSealed = market.limitUpStocks.count { it.industry == sectorName }
+        val sectorBroken = market.brokenStocks.count { it.industry == sectorName }
+        return when {
+            limitDown != null && limitDown.boards >= 2 ->
+                "卖出风险：极高｜连续跌停${limitDown.boards}次。"
+            limitDown != null -> "卖出风险：极高｜当前处于跌停池。"
+            broken != null -> "卖出风险：偏高｜当前炸板，开板/失败记录${broken.failedCount}次。"
+            sectorName != null && sectorBroken > sectorSealed ->
+                "卖出风险：偏高｜所属板块炸板${sectorBroken}只，多于涨停${sectorSealed}只。"
+            sealed != null && sealed.failedCount > 0 ->
+                "卖出风险：留意｜虽已涨停，但记录到开板${sealed.failedCount}次。"
+            else -> "卖出风险：暂未触发｜仍需结合实时分时、封单变化确认；本判断不含实时盘口。"
+        }
     }
 
     private fun showScrollable(root: LinearLayout, maxHeight: Int) {
@@ -473,13 +512,25 @@ class FloatingMarketOverlay(
     }
 
     private fun showPanel(root: View, requestedHeight: Int) {
+        val screenWidth = service.resources.displayMetrics.widthPixels
+        val screenHeight = service.resources.displayMetrics.heightPixels
+        val panelWidth = minOf(screenWidth - dp(60), dp(390))
+        val panelHeight = minOf(requestedHeight, (screenHeight * 0.72f).toInt())
+        val bubbleRightOffset = bubbleParams?.x ?: dp(4)
+        val bubbleLeft = screenWidth - bubbleRightOffset - dp(42)
+        val bubbleOnRight = bubbleLeft + dp(21) > screenWidth / 2
+        val panelGravity = Gravity.TOP or if (bubbleOnRight) Gravity.RIGHT else Gravity.LEFT
+        val panelX = if (bubbleOnRight) bubbleRightOffset + dp(50) else bubbleLeft + dp(50)
+        val bubbleTop = bubbleParams?.y ?: ((screenHeight - dp(122)) / 2)
+        val panelY = (bubbleTop + dp(61) - panelHeight / 2)
+            .coerceIn(dp(8), (screenHeight - panelHeight - dp(8)).coerceAtLeast(dp(8)))
         val params = WindowManager.LayoutParams(
-            minOf(service.resources.displayMetrics.widthPixels - dp(20), dp(390)),
-            minOf(requestedHeight, (service.resources.displayMetrics.heightPixels * 0.72f).toInt()),
+            panelWidth,
+            panelHeight,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(72) }
+        ).apply { gravity = panelGravity; x = panelX; y = panelY }
         try { wm.addView(root, params); panel = root } catch (_: Exception) { mode = PanelMode.CLOSED }
     }
 
@@ -487,7 +538,12 @@ class FloatingMarketOverlay(
         if (mode != PanelMode.MARKET || rendering) return
         MarketSentimentRepository.load { result ->
             sentiment = result
-            if (mode == PanelMode.MARKET) renderMarketPanel()
+            when (mode) {
+                PanelMode.MARKET -> renderMarketPanel()
+                PanelMode.BUY -> renderBuyPanel()
+                PanelMode.SELL -> renderSellPanel()
+                else -> Unit
+            }
         }
     }
 
