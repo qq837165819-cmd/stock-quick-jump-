@@ -27,7 +27,7 @@ class FloatingMarketOverlay(
     private var mode: PanelMode = PanelMode.CLOSED
     private var rendering = false
 
-    private enum class PanelMode { CLOSED, MENU, MARKET, SELL }
+    private enum class PanelMode { CLOSED, MENU, MARKET, BUY, SELL }
 
     private val periodicRefresh = object : Runnable {
         override fun run() {
@@ -82,7 +82,7 @@ class FloatingMarketOverlay(
 
     fun update(snapshot: LadderSnapshot?) {
         this.snapshot = snapshot
-        if (mode == PanelMode.SELL) renderSellPanel()
+        if (mode == PanelMode.BUY) renderBuyPanel() else if (mode == PanelMode.SELL) renderSellPanel()
     }
 
     private fun basePanel(title: String): LinearLayout {
@@ -202,7 +202,15 @@ class FloatingMarketOverlay(
 
     private fun openBuyPanel() {
         closePanel()
-        mode = PanelMode.SELL
+        mode = PanelMode.BUY
+        renderBuyPanel()
+        if (snapshot == null) loadData()
+    }
+
+    private fun renderBuyPanel() {
+        if (mode != PanelMode.BUY || rendering) return
+        removePanelView()
+        rendering = true
         val root = basePanel("买入信号")
         val stock = currentStock()
         if (stock == null) {
@@ -237,7 +245,6 @@ class FloatingMarketOverlay(
             })
         }
         showScrollable(root, dp(360))
-        if (snapshot == null) loadData()
     }
 
     private fun openSellPanel() {
