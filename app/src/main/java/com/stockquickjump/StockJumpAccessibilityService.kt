@@ -179,30 +179,29 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val root = findTonghuashunRoot() ?: return null
         val screenHeight = resources.displayMetrics.heightPixels
         val titleCandidates = mutableListOf<String>()
-        val pageCandidates = mutableListOf<String>()
         fun scan(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 22) return
             val bounds = android.graphics.Rect()
             node.getBoundsInScreen(bounds)
             val text = node.text?.toString()
             val desc = node.contentDescription?.toString()
-            if (bounds.height() > 0) {
-                if (bounds.top >= screenHeight * 0.015f && bounds.bottom <= screenHeight * 0.24f) {
-                    if (!text.isNullOrBlank()) titleCandidates.add(text)
-                    if (!desc.isNullOrBlank()) titleCandidates.add(desc)
-                }
-                if (bounds.top >= 0 && bounds.bottom <= screenHeight * 0.65f) {
-                    if (!text.isNullOrBlank()) pageCandidates.add(text)
-                    if (!desc.isNullOrBlank()) pageCandidates.add(desc)
-                }
+            // Only accept text from the stock quote title strip. Never scan the
+            // quote list/body: it may contain many unrelated stock codes.
+            if (bounds.height() > 0 &&
+                bounds.top >= screenHeight * 0.015f &&
+                bounds.bottom <= screenHeight * 0.24f) {
+                if (!text.isNullOrBlank()) titleCandidates.add(text)
+                if (!desc.isNullOrBlank()) titleCandidates.add(desc)
             }
             for (i in 0 until node.childCount) scan(node.getChild(i), depth + 1)
         }
         scan(root, 0)
-        titleCandidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()?.let { return it }
-        pageCandidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()?.let { return it }
-        // Tonghuashun sometimes draws the quote title on a canvas with no accessible text.
-        return lastSelectedStock ?: lastCode?.let { StockResolver.resolve(it) }
+        // No stale fallback: if Tonghuashun does not expose its current title,
+        // show "unrecognized" rather than another stock's data.
+        return titleCandidates.asSequence()
+            .mapNotNull { StockResolver.resolve(it) }
+            .distinctBy { it.second }
+            .firstOrNull()
     }
 
     private fun handleTextEvent(event: AccessibilityEvent) {
@@ -283,20 +282,9 @@ class StockJumpAccessibilityService : AccessibilityService() {
 
     private fun returnToSourceApp() {
         marketOverlay.setReturnVisible(false)
-        val source = returnPackage ?: lastExternalPackage
-        returnPackage = null
-        if (!source.isNullOrBlank() && source != stockPackage && source != packageName) {
-            // Reorder the existing source task to the foreground; this should
-            // preserve the exact activity and scroll position if that task remains alive.
-            val launch = packageManager.getLaunchIntentForPackage(source)
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                try {
-                    startActivity(launch)
-                    return
-                } catch (_: Exception) { }
-            }
-        }
+        // Tonghuashun was opened on top of the source app. A single system Back
+        // unwinds that navigation stack to the exact prior activity/page; launching
+        // the source app's launcher intent would reset it to its home screen.
         performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
