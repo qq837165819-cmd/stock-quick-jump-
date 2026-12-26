@@ -330,6 +330,7 @@ class FloatingMarketOverlay(
                 setPadding(0, dp(6), 0, dp(8))
                 setOnClickListener { onQuickJump(stock.second) }
             })
+            addClickableStock(root, stock.first, stock.second, "当前股")
             val data = snapshot
             val matched = data?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == stock.second } }
             val leaders = matched?.stocks
@@ -394,6 +395,7 @@ class FloatingMarketOverlay(
                 setPadding(0, dp(6), 0, dp(8))
                 setOnClickListener { onQuickJump(stock.second) }
             })
+            addClickableStock(root, stock.first, stock.second, "当前股")
             root.addView(Button(service).apply {
                 text = "快跳当前股"
                 setOnClickListener { onQuickJump(stock.second) }
