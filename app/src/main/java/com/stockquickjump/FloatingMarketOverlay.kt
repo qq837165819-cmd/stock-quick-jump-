@@ -88,13 +88,10 @@ class FloatingMarketOverlay(
         val bar = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(3), dp(4), dp(3), dp(4))
-            alpha = 0.76f
-            background = GradientDrawable().apply {
-                setColor(Color.argb(175, 22, 29, 40))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.argb(150, 100, 120, 145))
-            }
+            setPadding(0, dp(4), 0, dp(4))
+            alpha = 1f
+            setBackgroundColor(Color.TRANSPARENT)
+            elevation = 0f
         }
         val previousX = bubbleParams?.x
         val previousY = bubbleParams?.y
@@ -115,7 +112,9 @@ class FloatingMarketOverlay(
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
-                alpha = 0.82f
+                alpha = 0.90f
+                elevation = 0f
+                stateListAnimator = null
                 background = GradientDrawable().apply {
                     setColor(Color.argb(205, Color.red(color), Color.green(color), Color.blue(color)))
                     cornerRadius = dp(14).toFloat()
@@ -172,6 +171,10 @@ class FloatingMarketOverlay(
 
     fun setReturnVisible(visible: Boolean) {
         returnButton?.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun closeForStockJump() {
+        closePanel()
     }
 
     fun update(snapshot: LadderSnapshot?) {
@@ -542,23 +545,19 @@ class FloatingMarketOverlay(
     private fun showPanel(root: View, requestedHeight: Int) {
         val screenWidth = service.resources.displayMetrics.widthPixels
         val screenHeight = service.resources.displayMetrics.heightPixels
-        val bubbleRightOffset = bubbleParams?.x ?: dp(4)
-        val bubbleLeft = screenWidth - bubbleRightOffset - dp(42)
-        val bubbleOnRight = bubbleLeft + dp(21) > screenWidth / 2
-        val panelGravity = Gravity.TOP or (if (bubbleOnRight) Gravity.RIGHT else Gravity.LEFT)
-        val panelX = if (bubbleOnRight) bubbleRightOffset + dp(50) else bubbleLeft + dp(50)
-        val panelWidth = minOf(dp(390), (screenWidth - panelX - dp(10)).coerceAtLeast(dp(1)))
-        val panelHeight = minOf(requestedHeight, (screenHeight * 0.72f).toInt())
-        val bubbleTop = bubbleParams?.y ?: ((screenHeight - dp(166)) / 2)
-        val panelY = (bubbleTop + dp(61) - panelHeight / 2)
-            .coerceIn(dp(8), (screenHeight - panelHeight - dp(8)).coerceAtLeast(dp(8)))
+        // Keep the information panel in a predictable, fully visible central area.
+        // Anchoring it beside the right-side bubble could place most of it behind
+        // the system edge on devices with different display metrics.
+        val panelWidth = minOf(dp(420), (screenWidth - dp(20)).coerceAtLeast(dp(1)))
+        val panelHeight = minOf(requestedHeight, (screenHeight * 0.78f).toInt())
+        val panelY = ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
         val params = WindowManager.LayoutParams(
             panelWidth,
             panelHeight,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = panelGravity; x = panelX; y = panelY }
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; x = 0; y = panelY }
         try { wm.addView(root, params); panel = root } catch (_: Exception) { mode = PanelMode.CLOSED }
     }
 
