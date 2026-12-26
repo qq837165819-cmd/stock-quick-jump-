@@ -1,6 +1,8 @@
 package com.stockquickjump
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -162,11 +164,22 @@ class FloatingMarketOverlay(
             if (label == "返") returnButton = button
         }
         addSideButton("市", Color.rgb(30, 105, 190)) { openMarketPanel() }
-        addSideButton("买", Color.rgb(38, 145, 105)) { openBuyPanel() }
-        addSideButton("卖", Color.rgb(190, 75, 65)) { openSellPanel() }
+        addSideButton("买", Color.rgb(38, 145, 105)) { openExternalPage("https://www.kanpanba.com/limit?utm_source=chatgpt.com") }
+        addSideButton("卖", Color.rgb(190, 75, 65)) { openExternalPage("https://www.legulegu.com/stockdata/limit-up-ladder") }
         addSideButton("返", Color.rgb(105, 105, 125)) { onReturnToSource() }
         returnButton?.visibility = View.GONE
         try { wm.addView(bar, params); bubble = bar } catch (_: Exception) { }
+    }
+
+    private fun openExternalPage(url: String) {
+        closePanel()
+        try {
+            service.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            // Keep the floating controls available if no browser can handle the URL.
+        }
     }
 
     fun setReturnVisible(visible: Boolean) {
