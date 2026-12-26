@@ -2,6 +2,10 @@ package com.stockquickjump
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.Build
 import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
@@ -23,6 +27,15 @@ class FloatingMarketOverlay(
 ) {
     private val wm = service.getSystemService(WindowManager::class.java)
     private var bubble: View? = null
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> bubble?.visibility = View.GONE
+                Intent.ACTION_SCREEN_ON -> bubble?.visibility = View.VISIBLE
+            }
+        }
+    }
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
@@ -89,11 +102,25 @@ class FloatingMarketOverlay(
 
     fun attach() {
         if (bubble != null) return
+        if (!screenReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                service.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                service.registerReceiver(screenReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        }
         val bar = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(4))
             alpha = 1f
+            visibility = if (service.getSystemService(android.os.PowerManager::class.java).isInteractive) View.VISIBLE else View.GONE
             setBackgroundColor(Color.TRANSPARENT)
             elevation = 0f
         }
@@ -116,11 +143,13 @@ class FloatingMarketOverlay(
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
-                alpha = 0.90f
+                // The three primary controls are more translucent; keep the temporary return control unchanged.
+                alpha = if (label == "返") 0.90f else 0.78f
                 elevation = 0f
                 stateListAnimator = null
                 background = GradientDrawable().apply {
-                    setColor(Color.argb(205, Color.red(color), Color.green(color), Color.blue(color)))
+                    val backgroundAlpha = if (label == "返") 205 else 155
+                    setColor(Color.argb(backgroundAlpha, Color.red(color), Color.green(color), Color.blue(color)))
                     cornerRadius = dp(14).toFloat()
                 }
                 var downX = 0f
@@ -643,5 +672,9 @@ class FloatingMarketOverlay(
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) { } }
         bubble = null
         returnButton = null
+        if (screenReceiverRegistered) {
+            try { service.unregisterReceiver(screenReceiver) } catch (_: Exception) { }
+            screenReceiverRegistered = false
+        }
     }
 }
