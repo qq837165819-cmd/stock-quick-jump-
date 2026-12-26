@@ -197,7 +197,7 @@ class FloatingMarketOverlay(
         if (mode == PanelMode.BUY) renderBuyPanel() else if (mode == PanelMode.SELL) renderSellPanel()
     }
 
-    private fun basePanel(title: String): LinearLayout {
+    private fun basePanel(title: String, showBack: Boolean = true): LinearLayout {
         val root = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -211,7 +211,7 @@ class FloatingMarketOverlay(
         header.addView(TextView(service).apply {
             text = title; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
         }, LinearLayout.LayoutParams(0, dp(40), 1f))
-        header.addView(Button(service).apply { text = "返回"; setOnClickListener { openMenu() } })
+        if (showBack) header.addView(Button(service).apply { text = "返回"; setOnClickListener { openMenu() } })
         header.addView(Button(service).apply { text = "关闭"; setOnClickListener { closePanel() } })
         root.addView(header)
         return root
@@ -358,7 +358,7 @@ class FloatingMarketOverlay(
         if (mode != PanelMode.BUY || rendering) return
         removePanelView()
         rendering = true
-        val root = basePanel("板块情报 · 买入")
+        val root = basePanel("板块情报 · 买入", showBack = false)
         val stock = currentStock()
         if (stock == null) {
             root.addView(TextView(service).apply {
@@ -442,7 +442,7 @@ class FloatingMarketOverlay(
         if (mode != PanelMode.SELL || rendering) return
         removePanelView()
         rendering = true
-        val root = basePanel("昨日涨停股 · 今日表现")
+        val root = basePanel("昨日涨停股 · 今日表现", showBack = false)
         val stock = currentStock()
         val ladderSector = stock?.let { selected -> snapshot?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == selected.second } } }
         val sectorName = stock?.let { selected -> leguSnapshot?.stocks?.firstOrNull { it.code == selected.second }?.industry } ?: ladderSector?.name
@@ -471,7 +471,11 @@ class FloatingMarketOverlay(
         metric("今日平均涨幅", avg?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "—", Color.rgb(255, 100, 115))
         metric("今日继续涨停", if (leguSnapshot == null) "—" else continued.toString(), Color.rgb(255, 100, 115))
         metric("负反馈", if (leguSnapshot == null) "—" else negative.toString(), Color.rgb(255, 130, 110))
-        root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        if (leguSnapshot != null) root.addView(TextView(service).apply {
+            text = "大幅走低（≤-5%）：$deepWeak 只 · 跌停：$limitDown 只"
+            textSize = 10f; setTextColor(Color.rgb(255, 170, 150)); setPadding(dp(4), dp(2), dp(4), dp(6))
+        })
         if (leguSnapshot == null) {
             root.addView(TextView(service).apply {
                 text = if (leguLoading) "正在读取乐咕乐股昨日涨停股及今日表现……" else "乐咕乐股数据暂不可用，点击刷新重试。"
