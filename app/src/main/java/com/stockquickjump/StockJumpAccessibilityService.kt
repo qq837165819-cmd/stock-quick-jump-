@@ -40,10 +40,9 @@ class StockJumpAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
-        // Hide every overlay while Tonghuashun is in the foreground so the
-        // floating controls never cover its quote/K-line view. Restore them
-        // when the user returns to another app.
-        if (pkg == stockPackage) marketOverlay.dismiss() else marketOverlay.attach()
+        // Show the three floating controls only inside Tonghuashun.
+        // Hide them in every other app so they never cover unrelated screens.
+        if (pkg == stockPackage) marketOverlay.attach() else marketOverlay.dismiss()
 
         // Stock-title taps are no longer intercepted. The user opens the floating
         // intelligence panel explicitly, preserving Tonghuashun original gestures.
@@ -261,7 +260,6 @@ class StockJumpAccessibilityService : AccessibilityService() {
     }
 
     private fun jumpToStock(code: String) {
-        marketOverlay.dismiss()
         val now = android.os.SystemClock.elapsedRealtime()
         if (code == lastCode && now - lastJumpAt < 1800) return
         lastCode = code
