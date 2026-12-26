@@ -383,6 +383,8 @@ class FloatingMarketOverlay(
 
     private fun closePanel() {
         refreshHandler.removeCallbacks(periodicRefresh)
+        FreeQuoteRepository.stop()
+        liveSnapshot = null
         removePanelView()
         mode = PanelMode.CLOSED
     }
