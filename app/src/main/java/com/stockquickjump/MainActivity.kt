@@ -18,11 +18,11 @@ class MainActivity : Activity() {
         }
         layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.9.1"
+            text = "股票快跳 0.9.2"
         })
         layout.addView(TextView(this).apply {
             textSize = 14f
-            text = "保留独立市场情绪与个股买卖确认面板；新增免费公开五档行情采样，观察涨停封单量变化，不需要注册或填写付费 API Key。"
+            text = "市场情绪独立展示；买入直接打开看盘吧，卖出直接打开乐咕乐股连板天梯。悬浮按钮可拖动，返回可回到原应用。"
         })
         layout.addView(TextView(this).apply {
             textSize = 13f
