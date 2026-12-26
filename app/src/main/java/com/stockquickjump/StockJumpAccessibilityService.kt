@@ -100,6 +100,9 @@ class StockJumpAccessibilityService : AccessibilityService() {
 
         // OCR only the fixed quote-title strip while Tonghuashun is visible.
         // Some versions draw the title as a canvas, so accessibility text is empty.
+        if (pkg == stockPackage && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastTitleOcrStock = null
+        }
         if (pkg == stockPackage && event.eventType in setOf(
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
