@@ -356,51 +356,73 @@ class FloatingMarketOverlay(
         if (mode != PanelMode.BUY || rendering) return
         removePanelView()
         rendering = true
-        val root = basePanel("买入信号")
+        val root = basePanel("板块情报 · 买入")
         val stock = currentStock()
         if (stock == null) {
             root.addView(TextView(service).apply {
-                text = "暂未识别当前股票。请先切换到同花顺个股分时或日K界面。"
+                text = "请先在同花顺打开个股页面，再点击右侧“买”。"
                 textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(12), 0, dp(12))
             })
         } else {
             root.addView(TextView(service).apply {
-                text = "${stock.first}（${stock.second}） · 点击跳转K线"
-                textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                setPadding(0, dp(6), 0, dp(8))
-                setOnClickListener { onQuickJump(stock.second) }
+                text = stock.first + "（" + stock.second + "）"
+                textSize = 17f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(5), 0, dp(5))
             })
-            addClickableStock(root, stock.first, stock.second, "当前股", showReason = true)
             val data = snapshot
             val matched = data?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == stock.second } }
-            val leaders = matched?.stocks
-                ?.sortedWith(compareByDescending<LadderStock> { it.boards }.thenBy { it.sourceOrder })
-                ?.take(4).orEmpty()
+            val rank = data?.sectors?.indexOfFirst { it.name == matched?.name }?.takeIf { it >= 0 }?.plus(1)
             root.addView(TextView(service).apply {
-                text = "所属板块：${matched?.name ?: "暂未匹配"}"
-                textSize = 13f; setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(6), 0, dp(5))
-            })
-            root.addView(TextView(service).apply {
-                text = "板块前排（点击名称跳转同花顺日K）"
+                text = "所属板块：" + (matched?.name ?: "暂未匹配") + "    板块排名：" + (rank?.let { "第 " + it + " 名" } ?: "—")
                 textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(3))
+                setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(5), 0, dp(8))
             })
-            if (leaders.isEmpty()) {
-                root.addView(TextView(service).apply {
-                    text = "暂无可靠数据"; textSize = 12f; setTextColor(Color.LTGRAY)
+            val summary = LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
+                setPadding(dp(8), dp(9), dp(8), dp(9))
+            }
+            fun addMetric(label: String, value: String, color: Int) {
+                val cell = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+                cell.addView(TextView(service).apply {
+                    text = value; textSize = 20f; typeface = Typeface.DEFAULT_BOLD; setTextColor(color)
                 })
-            } else leaders.forEach { leader ->
-                addLeaderWithIntraday(root, leader,
-                    if (leader.boards > 1) "${leader.boards}板" else "首板")
+                cell.addView(TextView(service).apply { text = label; textSize = 10f; setTextColor(Color.LTGRAY) })
+                summary.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            addMetric("板块涨停", if (matched == null) "—" else matched.sealed.toString(), Color.rgb(255, 100, 115))
+            addMetric("板块炸板", if (matched == null) "—" else matched.broken.toString(), Color.rgb(80, 205, 150))
+            root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            root.addView(TextView(service).apply {
+                text = "板块全部股票（前排优先 · 点击跳转同花顺）"
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
+            })
+            val members = matched?.stocks.orEmpty().sortedWith(
+                compareByDescending<LadderStock> { it.boards }.thenBy { it.sourceOrder }
+            )
+            if (members.isEmpty()) {
+                root.addView(TextView(service).apply {
+                    text = if (data == null) "看盘吧数据读取中……" else "看盘吧暂未匹配到该股票所属板块。"
+                    textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(8), 0, dp(8))
+                })
+            } else {
+                members.forEach { member ->
+                    val note = when {
+                        member.status.contains("炸板") || member.status.contains("冲击失败") -> "炸板"
+                        member.boards > 1 -> member.boards.toString() + "板"
+                        member.boards == 1 -> "首板"
+                        else -> member.status
+                    }
+                    addClickableStock(root, member.name, member.code, note, showReason = true)
+                }
             }
             root.addView(TextView(service).apply {
-                text = buySignal(stock.second, matched?.name)
-                textSize = 12f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.rgb(130, 220, 165)); setPadding(dp(8), dp(8), dp(8), dp(8))
-                background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
+                text = if (data == null) "数据加载中" else data.dateLabel + " · 更新 " + data.updatedAt + " · 看盘吧"
+                textSize = 10f; setTextColor(Color.GRAY); setPadding(0, dp(7), 0, 0)
             })
         }
-        showScrollable(root, dp(360))
+        showScrollable(root, dp(560))
         rendering = false
     }
 
