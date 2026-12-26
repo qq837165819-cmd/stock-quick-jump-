@@ -516,13 +516,13 @@ class FloatingMarketOverlay(
     private fun showPanel(root: View, requestedHeight: Int) {
         val screenWidth = service.resources.displayMetrics.widthPixels
         val screenHeight = service.resources.displayMetrics.heightPixels
-        val panelWidth = minOf(screenWidth - dp(60), dp(390))
-        val panelHeight = minOf(requestedHeight, (screenHeight * 0.72f).toInt())
         val bubbleRightOffset = bubbleParams?.x ?: dp(4)
         val bubbleLeft = screenWidth - bubbleRightOffset - dp(42)
         val bubbleOnRight = bubbleLeft + dp(21) > screenWidth / 2
         val panelGravity = Gravity.TOP or (if (bubbleOnRight) Gravity.RIGHT else Gravity.LEFT)
         val panelX = if (bubbleOnRight) bubbleRightOffset + dp(50) else bubbleLeft + dp(50)
+        val panelWidth = minOf(dp(390), (screenWidth - panelX - dp(10)).coerceAtLeast(dp(1)))
+        val panelHeight = minOf(requestedHeight, (screenHeight * 0.72f).toInt())
         val bubbleTop = bubbleParams?.y ?: ((screenHeight - dp(122)) / 2)
         val panelY = (bubbleTop + dp(61) - panelHeight / 2)
             .coerceIn(dp(8), (screenHeight - panelHeight - dp(8)).coerceAtLeast(dp(8)))
