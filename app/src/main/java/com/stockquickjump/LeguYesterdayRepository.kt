@@ -61,6 +61,6 @@ object LeguYesterdayRepository {
             val status = when { failed -> "昨日涨停·今日未晋级"; pct <= -9.5 -> "跌停"; pct <= -5.0 -> "大幅走低"; board >= 2 -> board.toString() + "连板"; else -> "震荡" }
             found[code] = LeguYesterdayStock(name, code, industry, board, pct, status)
         }
-        return found.values.takeIf { it.isNotEmpty() }?.let { LeguYesterdaySnapshot(date, it) }
+        return found.values.takeIf { it.isNotEmpty() }?.let { LeguYesterdaySnapshot(date, it.toList()) }
     }
 }
