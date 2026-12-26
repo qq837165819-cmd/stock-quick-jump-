@@ -1,0 +1,199 @@
+package com.stockquickjump
+
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+data class MarketPoolStock(
+    val code: String,
+    val name: String,
+    val industry: String,
+    val boards: Int,
+    val changePct: Double,
+    val firstSeal: String,
+    val lastSeal: String,
+    val sealAmountYi: Double?,
+    val failedCount: Int
+)
+
+data class MarketSector(
+    val name: String,
+    val limitUps: Int,
+    val stocks: List<MarketPoolStock>
+)
+
+data class MarketSentimentSnapshot(
+    val dateLabel: String,
+    val updatedAt: String,
+    val source: String,
+    val advancing: Int?,
+    val declining: Int?,
+    val unchanged: Int?,
+    val totalAmountYi: Double?,
+    val limitUps: Int?,
+    val limitDowns: Int?,
+    val brokenBoards: Int?,
+    val maxBoards: Int?,
+    val sealRate: Double?,
+    val limitUpStocks: List<MarketPoolStock>,
+    val brokenStocks: List<MarketPoolStock>,
+    val limitDownStocks: List<MarketPoolStock>,
+    val sectors: List<MarketSector>,
+    val warnings: List<String>
+)
+
+object MarketSentimentRepository {
+    private val executor = Executors.newSingleThreadExecutor()
+    private const val UT = "7eea3edcaed734bea9cbfc24409ed989"
+    private const val REFERER = "https://quote.eastmoney.com/ztb/"
+
+    fun load(callback: (MarketSentimentSnapshot?) -> Unit) {
+        executor.execute {
+            val result = try { fetch() } catch (_: Exception) { null }
+            Handler(Looper.getMainLooper()).post { callback(result) }
+        }
+    }
+
+    private fun fetch(): MarketSentimentSnapshot {
+        val date = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
+        val warnings = mutableListOf<String>()
+        val ztResult = fetchPool("getTopicZTPool", date)
+        val dtResult = fetchPool("getTopicDTPool", date)
+        val zbResult = fetchPool("getTopicZBPool", date)
+        if (ztResult == null) warnings.add("涨停池读取失败")
+        if (dtResult == null) warnings.add("跌停池读取失败")
+        if (zbResult == null) warnings.add("炸板池读取失败")
+
+        val breadth = fetchBreadth()
+        if (breadth == null) warnings.add("全市场涨跌家数/成交额读取失败")
+
+        val zt = ztResult.orEmpty()
+        val dt = dtResult.orEmpty()
+        val zb = zbResult.orEmpty()
+        val sealedCount = ztResult?.size
+        val brokenCount = zbResult?.size
+        val sealRate = if (sealedCount != null && brokenCount != null && sealedCount + brokenCount > 0) {
+            sealedCount * 100.0 / (sealedCount + brokenCount)
+        } else null
+        val maxBoards = zt.maxOfOrNull { it.boards }?.takeIf { it > 0 }
+        val sectors = zt.filter { it.industry.isNotBlank() && it.industry != "--" }
+            .groupBy { it.industry }
+            .map { (name, stocks) -> MarketSector(name, stocks.size, stocks.sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.firstSeal })) }
+            .sortedWith(compareByDescending<MarketSector> { it.limitUps }.thenByDescending { it.stocks.maxOfOrNull { s -> s.boards } ?: 0 })
+
+        return MarketSentimentSnapshot(
+            dateLabel = "${date.substring(0,4)}-${date.substring(4,6)}-${date.substring(6,8)}",
+            updatedAt = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date()),
+            source = "东方财富涨跌停专题池 + 全市场行情",
+            advancing = breadth?.first,
+            declining = breadth?.second,
+            unchanged = breadth?.third,
+            totalAmountYi = breadth?.fourth,
+            limitUps = sealedCount,
+            limitDowns = dtResult?.size,
+            brokenBoards = brokenCount,
+            maxBoards = maxBoards,
+            sealRate = sealRate,
+            limitUpStocks = zt,
+            brokenStocks = zb,
+            limitDownStocks = dt,
+            sectors = sectors,
+            warnings = warnings
+        )
+    }
+
+    private fun fetchPool(endpoint: String, date: String): List<MarketPoolStock>? {
+        val url = "https://push2ex.eastmoney.com/$endpoint?ut=$UT&dpt=wz.ztzt&Pageindex=0&pagesize=200&sort=fbt:asc&date=$date"
+        val root = requestJson(url) ?: return null
+        val data = root.optJSONObject("data") ?: return null
+        val pool = data.optJSONArray("pool") ?: return emptyList()
+        val result = mutableListOf<MarketPoolStock>()
+        for (i in 0 until pool.length()) {
+            val item = pool.optJSONObject(i) ?: continue
+            val code = item.optString("c", "")
+            val name = item.optString("n", "")
+            if (code.isBlank() || name.isBlank()) continue
+            val zttj = item.optJSONObject("zttj")
+            val boards = item.optInt("lbc", zttj?.optInt("ct", 0) ?: 0)
+            result.add(MarketPoolStock(
+                code = code,
+                name = name,
+                industry = item.optString("hybk", ""),
+                boards = boards,
+                changePct = item.optDouble("zdp", 0.0),
+                firstSeal = formatTime(item.optString("fbt", "")),
+                lastSeal = formatTime(item.optString("lbt", "")),
+                sealAmountYi = item.optDouble("fund", Double.NaN).takeIf { !it.isNaN() }?.div(100000000.0),
+                failedCount = item.optInt("zbc", 0)
+            ))
+        }
+        return result
+    }
+
+    private fun fetchBreadth(): Quad? {
+        val fs = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23"
+        val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=6000&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$fs&fields=f12,f14,f3,f6"
+        val root = requestJson(url) ?: return null
+        val data = root.optJSONObject("data") ?: return null
+        val diff = data.opt("diff")
+        val rows = when (diff) {
+            is JSONArray -> diff
+            is JSONObject -> JSONArray().also { arr ->
+                val keys = diff.keys()
+                while (keys.hasNext()) arr.put(diff.optJSONObject(keys.next()))
+            }
+            else -> JSONArray()
+        }
+        if (rows.length() == 0) return null
+        var up = 0
+        var down = 0
+        var flat = 0
+        var amount = 0.0
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            val pct = item.optDouble("f3", 0.0)
+            when {
+                pct > 0.0001 -> up++
+                pct < -0.0001 -> down++
+                else -> flat++
+            }
+            amount += item.optDouble("f6", 0.0)
+        }
+        return Quad(up, down, flat, amount / 100000000.0)
+    }
+
+    private data class Quad(val first: Int, val second: Int, val third: Int, val fourth: Double)
+
+    private fun requestJson(address: String): JSONObject? {
+        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 9000
+            readTimeout = 12000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            setRequestProperty("Referer", REFERER)
+            setRequestProperty("Accept", "application/json,text/plain,*/*")
+        }
+        return try {
+            if (connection.responseCode !in 200..299) return null
+            val raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+            val start = raw.indexOf('{')
+            val end = raw.lastIndexOf('}')
+            if (start < 0 || end <= start) null else JSONObject(raw.substring(start, end + 1))
+        } finally { connection.disconnect() }
+    }
+
+    private fun formatTime(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        if (digits.isBlank() || digits.toLongOrNull() == 0L) return "--:--"
+        val value = digits.padStart(6, '0').takeLast(6)
+        return "${value.substring(0,2)}:${value.substring(2,4)}:${value.substring(4,6)}"
+    }
+}
