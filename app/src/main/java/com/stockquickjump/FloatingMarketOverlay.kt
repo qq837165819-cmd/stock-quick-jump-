@@ -22,6 +22,7 @@ class FloatingMarketOverlay(
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
     private var sentiment: MarketSentimentSnapshot? = null
+    private var liveSnapshot: FreeQuoteSnapshot? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var mode: PanelMode = PanelMode.CLOSED
     private var rendering = false
@@ -185,6 +186,13 @@ class FloatingMarketOverlay(
         closePanel()
         mode = PanelMode.SELL
         renderSellPanel()
+        val stock = currentStock()
+        if (stock != null) {
+            FreeQuoteRepository.start(service, stock.second) { live ->
+                liveSnapshot = live
+                if (mode == PanelMode.SELL) renderSellPanel()
+            }
+        }
         if (snapshot == null) loadData()
     }
 
@@ -259,8 +267,38 @@ class FloatingMarketOverlay(
                 textSize = 12f; setTextColor(Color.rgb(225, 232, 240)); setPadding(dp(8), dp(5), dp(8), dp(5))
             })
 
+
             root.addView(TextView(service).apply {
-                text = "三、买入确认 / 卖出风险（实时条件）"
+                text = "三、免费实时五档与封单监控（东方财富公开行情）"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(5))
+            })
+            val live = liveSnapshot
+            val liveText = if (live == null) {
+                "正在读取免费盘口数据……"
+            } else {
+                val price = live.lastPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
+                val limit = live.limitUpPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
+                val seal = String.format(java.util.Locale.CHINA, "%.0f", live.sealQuantity)
+                val sealDelta = live.sealChangePercent?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "等待下一次采样"
+                val bidLevels = live.bids.joinToString("  ") { "买\${it.level} \${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×\${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
+                val askLevels = live.asks.joinToString("  ") { "卖\${it.level} \${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×\${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
+                val sealStatus = when {
+                    live.isSealed && live.sealChangePercent != null && live.sealChangePercent <= -20.0 -> "封单明显减少，注意开板风险"
+                    live.isSealed && live.sealChangePercent != null && live.sealChangePercent < -5.0 -> "封单有所减少，继续观察"
+                    live.isSealed -> "当前封板，观察封单变化"
+                    else -> "当前未处于涨停封板状态"
+                }
+                "数据源：\${live.source} · \${live.updatedAt}\\n最新价：$price  涨停价：$limit\\n状态：$sealStatus\\n封单量：$seal 手（变化 $sealDelta）\\n买盘五档：\${bidLevels.ifBlank { "暂无" }}\\n卖盘五档：\${askLevels.ifBlank { "暂无" }}\\n买五档合计：\${String.format(java.util.Locale.CHINA, "%.0f", live.bidTotal)} 手  卖五档合计：\${String.format(java.util.Locale.CHINA, "%.0f", live.askTotal)} 手"
+            }
+            root.addView(TextView(service).apply {
+                text = liveText
+                textSize = 12f; setTextColor(Color.rgb(150, 215, 245)); setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
+            })
+
+            root.addView(TextView(service).apply {
+                text = "四、买入确认 / 卖出风险（实时观察条件）"
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(10), 0, dp(5))
             })
@@ -290,10 +328,10 @@ class FloatingMarketOverlay(
             })
         }
         root.addView(TextView(service).apply {
-            text = "数据边界：当前只接入昨日收盘梯队，尚未接入实时个股分时、板块指数、逐笔主动买卖和五档封单变化。因此上面的初步倾向只用于历史背景筛查；“洗盘/承接确认”和自动买卖预警暂不启用，不会把缺失数据伪装成实时信号。"
+            text = "数据边界：五档数据来自东方财富公开网页行情接口，APP 每 5 秒采样一次；接口可能延迟、限流或变更。封单量按涨停价买一挂单量估算，不是逐笔委托队列；数量减少可能来自成交或撤单，不能单凭它认定主力撤单。昨日梯队仅作历史背景，不代表实时板块强度。"
             textSize = 11f; setTextColor(Color.rgb(255, 180, 120)); setPadding(0, dp(10), 0, dp(4))
         })
-        showScrollable(root, dp(560))
+        showScrollable(root, dp(620))
         rendering = false
     }
 
