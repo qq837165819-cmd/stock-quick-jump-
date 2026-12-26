@@ -133,11 +133,12 @@ object FreeQuoteRepository {
                 val bid1 = bids.firstOrNull()
                 val isBoardSealed = lastPrice != null && limitUp != null && bid1 != null &&
                     lastPrice >= limitUp - 0.011 && bid1.price >= limitUp - 0.011
+                val hasDepth = bids.isNotEmpty() || asks.isNotEmpty()
                 val sealQty = if (isBoardSealed) bid1?.quantity ?: 0.0 else 0.0
-                val change = if (previousSealQuantity > 0.0) {
+                val change = if (hasDepth && previousSealQuantity > 0.0) {
                     ((sealQty - previousSealQuantity) / previousSealQuantity) * 100.0
                 } else null
-                previousSealQuantity = sealQty
+                if (hasDepth) previousSealQuantity = sealQty
                 return FreeQuoteSnapshot(
                     source = "东方财富公开五档",
                     updatedAt = nowText(),
