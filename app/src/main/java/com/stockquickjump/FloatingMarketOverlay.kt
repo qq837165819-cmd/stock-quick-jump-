@@ -21,7 +21,16 @@ class FloatingMarketOverlay(
     private var bubble: View? = null
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
+    private var sentiment: MarketSentimentSnapshot? = null
+    private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var expanded = false
+    private val periodicRefresh = object : Runnable {
+        override fun run() {
+            if (!expanded) return
+            loadMarketSentiment()
+            refreshHandler.postDelayed(this, 30_000L)
+        }
+    }
 
     private fun dp(v: Int) = (v * service.resources.displayMetrics.density).toInt()
 
@@ -95,6 +104,68 @@ class FloatingMarketOverlay(
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
         root.addView(actions)
 
+        val market = sentiment
+        root.addView(TextView(service).apply {
+            text = "市场情绪 · ${market?.dateLabel ?: "正在获取"}"
+            textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+            setPadding(0, dp(10), 0, dp(5))
+        })
+        val emotionText = if (market == null) {
+            "市场数据读取中……"
+        } else {
+            val up = market.advancing?.toString() ?: "—"
+            val down = market.declining?.toString() ?: "—"
+            val flat = market.unchanged?.toString() ?: "—"
+            val turnover = market.totalAmountYi?.let { String.format(java.util.Locale.CHINA, "%.0f亿", it) } ?: "—"
+            val zt = market.limitUps?.toString() ?: "—"
+            val dt = market.limitDowns?.toString() ?: "—"
+            val zb = market.brokenBoards?.toString() ?: "—"
+            val height = market.maxBoards?.let { "${it}板" } ?: "—"
+            val rate = market.sealRate?.let { String.format(java.util.Locale.CHINA, "%.1f%%", it) } ?: "—"
+            "上涨 $up    下跌 $down    平盘 $flat\n成交额 $turnover\n涨停 $zt    跌停 $dt    炸板 $zb\n封板率 $rate    最高连板 $height"
+        }
+        root.addView(TextView(service).apply {
+            text = emotionText
+            textSize = 13f; setTextColor(Color.rgb(225, 232, 240))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat()
+            }
+        })
+        if (market?.warnings?.isNotEmpty() == true) root.addView(TextView(service).apply {
+            text = "数据提示：" + market.warnings.joinToString("、")
+            textSize = 10f; setTextColor(Color.rgb(255, 180, 120)); setPadding(0, dp(3), 0, dp(4))
+        })
+        if (market != null) {
+            root.addView(TextView(service).apply {
+                text = "板块涨停梯队（按东方财富行业归类）"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(8), 0, dp(4))
+            })
+            market.sectors.take(8).forEach { sector ->
+                root.addView(TextView(service).apply {
+                    val leaders = sector.stocks.take(4).joinToString("、") {
+                        it.name + if (it.boards > 1) "${it.boards}板" else "首板"
+                    }
+                    text = "${sector.name}  涨停${sector.limitUps}只\n$leaders"
+                    textSize = 12f; setTextColor(Color.rgb(255, 211, 120))
+                    setPadding(dp(8), dp(5), dp(8), dp(5))
+                })
+            }
+            if (market.brokenStocks.isNotEmpty()) root.addView(TextView(service).apply {
+                text = "炸板观察：" + market.brokenStocks.take(12).joinToString("、") { it.name }
+                textSize = 11f; setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(5), 0, dp(5))
+            })
+            if (market.limitDownStocks.isNotEmpty()) root.addView(TextView(service).apply {
+                text = "跌停名单：" + market.limitDownStocks.take(10).joinToString("、") { it.name }
+                textSize = 11f; setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(3), 0, dp(5))
+            })
+        }
+        root.addView(TextView(service).apply {
+            text = if (market == null) "市场情绪数据尚未加载" else "行情更新时间：${market.updatedAt} · ${market.source}"
+            textSize = 10f; setTextColor(Color.GRAY); setPadding(0, dp(3), 0, dp(6))
+        })
+
         val data = snapshot
         root.addView(TextView(service).apply {
             text = if (data == null) "正在读取乐咕乐股连板天梯…" else "数据日期：${data.dateLabel} · 更新 ${data.updatedAt}\\n按昨日收盘梯队排序；盘中异动需实时行情源支持。"
@@ -159,6 +230,16 @@ class FloatingMarketOverlay(
             panel = root
         } catch (_: Exception) { expanded = false }
         if (data == null) loadData()
+        loadMarketSentiment()
+        refreshHandler.removeCallbacks(periodicRefresh)
+        refreshHandler.postDelayed(periodicRefresh, 30_000L)
+    }
+
+    private fun loadMarketSentiment() {
+        MarketSentimentRepository.load { result ->
+            sentiment = result
+            if (expanded) openPanel()
+        }
     }
 
     private fun loadData() {
@@ -169,6 +250,7 @@ class FloatingMarketOverlay(
     }
 
     private fun dismissPanel() {
+        refreshHandler.removeCallbacks(periodicRefresh)
         panel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         panel = null
         expanded = false
