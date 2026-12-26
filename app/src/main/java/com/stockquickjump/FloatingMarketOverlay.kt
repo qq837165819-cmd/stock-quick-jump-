@@ -24,7 +24,6 @@ class FloatingMarketOverlay(
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
     private var sentiment: MarketSentimentSnapshot? = null
-    private var liveSnapshot: FreeQuoteSnapshot? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var mode: PanelMode = PanelMode.CLOSED
     private var rendering = false
@@ -367,13 +366,6 @@ class FloatingMarketOverlay(
         closePanel()
         mode = PanelMode.SELL
         renderSellPanel()
-        val stock = currentStock()
-        if (stock != null) {
-            FreeQuoteRepository.start(service, stock.second) { live ->
-                liveSnapshot = live
-                if (mode == PanelMode.SELL) renderSellPanel()
-            }
-        }
         if (snapshot == null) loadData()
     }
 
@@ -440,58 +432,7 @@ class FloatingMarketOverlay(
             }
 
             root.addView(TextView(service).apply {
-                text = "二、当前个股诊断"
-                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                setPadding(0, dp(10), 0, dp(5))
-            })
-            val historicalStatus = target?.status ?: "未进入昨日梯队"
-            val diagnosis = when {
-                target == null -> "个股状态：昨日梯队未匹配。需要实时分时、成交和盘口数据才能判断是个股掉队还是正常分歧。"
-                target.status == "炸板" || target.status == "冲击失败" ->
-                    "个股状态：昨日记录为${target.status}。若盘中板块和前排仍强、个股回落后有持续承接并重新放量上攻，才可列入分歧修复观察；不能仅凭回拉认定洗盘。"
-                target.status == "封板（曾炸）" ->
-                    "个股状态：昨日曾炸后封住。说明曾有分歧，不等于今天仍强；需核对当前封单、回封质量及板块同步性。"
-                else -> "个股状态：昨日记录为${historicalStatus}。该记录只作背景，不能替代当前分时判断。"
-            }
-            root.addView(TextView(service).apply {
-                text = diagnosis
-                textSize = 12f; setTextColor(Color.rgb(225, 232, 240)); setPadding(dp(8), dp(5), dp(8), dp(5))
-            })
-
-
-            root.addView(TextView(service).apply {
-                text = "三、免费实时五档与封单监控（东方财富公开行情）"
-                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                setPadding(0, dp(10), 0, dp(5))
-            })
-            val live = liveSnapshot
-            val liveText = if (live == null) {
-                "正在读取免费盘口数据……"
-            } else if (live.error != null) {
-                "免费行情暂不可用：${live.error}\n接口可能临时限流，稍后自动重试。"
-            } else {
-                val price = live.lastPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
-                val limit = live.limitUpPrice?.let { String.format(java.util.Locale.CHINA, "%.2f", it) } ?: "—"
-                val seal = String.format(java.util.Locale.CHINA, "%.0f", live.sealQuantity)
-                val sealDelta = live.sealChangePercent?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "等待下一次采样"
-                val bidLevels = live.bids.joinToString("  ") { "买${it.level} ${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
-                val askLevels = live.asks.joinToString("  ") { "卖${it.level} ${String.format(java.util.Locale.CHINA, "%.2f", it.price)}×${String.format(java.util.Locale.CHINA, "%.0f", it.quantity)}" }
-                val sealStatus = when {
-                    live.isSealed && live.sealChangePercent != null && live.sealChangePercent <= -20.0 -> "封单明显减少，注意开板风险"
-                    live.isSealed && live.sealChangePercent != null && live.sealChangePercent < -5.0 -> "封单有所减少，继续观察"
-                    live.isSealed -> "当前封板，观察封单变化"
-                    else -> "当前未处于涨停封板状态"
-                }
-                "数据源：${live.source} · ${live.updatedAt}\n最新价：$price  涨停价：$limit\n状态：$sealStatus\n封单量：$seal 手（变化 $sealDelta）\n买盘五档：${bidLevels.ifBlank { "暂无" }}\n卖盘五档：${askLevels.ifBlank { "暂无" }}\n买五档合计：${String.format(java.util.Locale.CHINA, "%.0f", live.bidTotal)} 手  卖五档合计：${String.format(java.util.Locale.CHINA, "%.0f", live.askTotal)} 手"
-            }
-            root.addView(TextView(service).apply {
-                text = liveText
-                textSize = 12f; setTextColor(Color.rgb(150, 215, 245)); setPadding(dp(8), dp(6), dp(8), dp(6))
-                background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
-            })
-
-            root.addView(TextView(service).apply {
-                text = "四、买入确认 / 卖出风险（实时观察条件）"
+                text = "二、买入确认 / 卖出风险（实时观察条件）"
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(10), 0, dp(5))
             })
@@ -575,8 +516,6 @@ class FloatingMarketOverlay(
 
     private fun closePanel() {
         refreshHandler.removeCallbacks(periodicRefresh)
-        FreeQuoteRepository.stop()
-        liveSnapshot = null
         removePanelView()
         mode = PanelMode.CLOSED
     }
