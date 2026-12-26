@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -19,6 +20,7 @@ class FloatingMarketOverlay(
 ) {
     private val wm = service.getSystemService(WindowManager::class.java)
     private var bubble: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
     private var sentiment: MarketSentimentSnapshot? = null
@@ -85,10 +87,11 @@ class FloatingMarketOverlay(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(4), dp(3), dp(4))
+            alpha = 0.76f
             background = GradientDrawable().apply {
-                setColor(Color.rgb(22, 29, 40))
+                setColor(Color.argb(175, 22, 29, 40))
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.rgb(100, 120, 145))
+                setStroke(dp(1), Color.argb(150, 100, 120, 145))
             }
         }
         val params = WindowManager.LayoutParams(
@@ -96,9 +99,11 @@ class FloatingMarketOverlay(
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            gravity = Gravity.RIGHT or Gravity.TOP
             x = dp(4)
+            y = (service.resources.displayMetrics.heightPixels - dp(122)) / 2
         }
+        bubbleParams = params
         fun addSideButton(label: String, color: Int, action: () -> Unit) {
             val button = TextView(service).apply {
                 text = label
@@ -106,11 +111,47 @@ class FloatingMarketOverlay(
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
+                alpha = 0.82f
                 background = GradientDrawable().apply {
-                    setColor(color)
+                    setColor(Color.argb(205, Color.red(color), Color.green(color), Color.blue(color)))
                     cornerRadius = dp(14).toFloat()
                 }
-                setOnClickListener { action() }
+                var downX = 0f
+                var downY = 0f
+                var startX = 0
+                var startY = 0
+                var moved = false
+                setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = event.rawX
+                            downY = event.rawY
+                            startX = params.x
+                            startY = params.y
+                            moved = false
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = event.rawX - downX
+                            val dy = event.rawY - downY
+                            if (kotlin.math.abs(dx) > dp(5) || kotlin.math.abs(dy) > dp(5)) moved = true
+                            if (moved) {
+                                params.x = (startX - dx.toInt()).coerceIn(0,
+                                    service.resources.displayMetrics.widthPixels - dp(42))
+                                params.y = (startY + dy.toInt()).coerceIn(0,
+                                    service.resources.displayMetrics.heightPixels - dp(122))
+                                try { wm.updateViewLayout(bar, params) } catch (_: Exception) { }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!moved) action()
+                            true
+                        }
+                        MotionEvent.ACTION_CANCEL -> true
+                        else -> true
+                    }
+                }
             }
             val lp = LinearLayout.LayoutParams(dp(34), dp(34))
             if (bar.childCount > 0) lp.topMargin = dp(4)
