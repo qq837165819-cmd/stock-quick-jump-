@@ -541,7 +541,7 @@ class FloatingMarketOverlay(
             root.removeViewAt(1)
             content.addView(child)
         }
-        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
         // Use weight instead of a fixed body height. The previous fixed-height
         // child could exceed the actual overlay window after display scaling,
         // leaving the body clipped or apparently empty on some devices.
