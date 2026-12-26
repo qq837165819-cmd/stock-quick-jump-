@@ -41,25 +41,43 @@ class FloatingMarketOverlay(
 
     fun attach() {
         if (bubble != null) return
-        val button = TextView(service).apply {
-            text = "情报"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
+        val bar = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setPadding(dp(3), dp(4), dp(3), dp(4))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(30, 105, 190))
-                cornerRadius = dp(28).toFloat()
-                setStroke(dp(1), Color.WHITE)
+                setColor(Color.rgb(22, 29, 40))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(100, 120, 145))
             }
-            setOnClickListener { if (mode == PanelMode.CLOSED) openMenu() else closePanel() }
         }
+        fun addSideButton(label: String, color: Int, action: () -> Unit) {
+            val button = TextView(service).apply {
+                text = label
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    setColor(color)
+                    cornerRadius = dp(14).toFloat()
+                }
+                setOnClickListener { action() }
+            }
+            val lp = LinearLayout.LayoutParams(dp(34), dp(34))
+            if (bar.childCount > 0) lp.topMargin = dp(4)
+            bar.addView(button, lp)
+        }
+        addSideButton("市", Color.rgb(30, 105, 190)) { openMarketPanel() }
+        addSideButton("买", Color.rgb(38, 145, 105)) { openBuyPanel() }
+        addSideButton("卖", Color.rgb(190, 75, 65)) { openSellPanel() }
+
         val params = WindowManager.LayoutParams(
-            dp(52), dp(52), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            dp(42), dp(122), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL; x = dp(8) }
-        try { wm.addView(button, params); bubble = button } catch (_: Exception) { }
+        ).apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL; x = dp(4) }
+        try { wm.addView(bar, params); bubble = bar } catch (_: Exception) { }
     }
 
     fun update(snapshot: LadderSnapshot?) {
@@ -180,6 +198,46 @@ class FloatingMarketOverlay(
         })
         showScrollable(root, dp(500))
         rendering = false
+    }
+
+    private fun openBuyPanel() {
+        closePanel()
+        mode = PanelMode.SELL
+        val root = basePanel("买入信号")
+        val stock = currentStock()
+        if (stock == null) {
+            root.addView(TextView(service).apply {
+                text = "暂未识别当前股票。请先切换到同花顺个股分时或日K界面。"
+                textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(12), 0, dp(12))
+            })
+        } else {
+            root.addView(TextView(service).apply {
+                text = "${stock.first}（${stock.second}）"
+                textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(6), 0, dp(8))
+            })
+            val data = snapshot
+            val matched = data?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == stock.second } }
+            val leaders = matched?.stocks
+                ?.sortedWith(compareByDescending<LadderStock> { it.boards }.thenBy { it.sourceOrder })
+                ?.take(4).orEmpty()
+            root.addView(TextView(service).apply {
+                text = "所属板块：${matched?.name ?: "暂未匹配"}"
+                textSize = 13f; setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(6), 0, dp(5))
+            })
+            root.addView(TextView(service).apply {
+                text = if (leaders.isEmpty()) "板块前排：暂无可靠数据"
+                    else "板块前排：${leaders.joinToString("、") { it.name }}"
+                textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(8))
+            })
+            root.addView(TextView(service).apply {
+                text = "买入观察：板块前排保持强势、个股回落后承接持续、成交重新放大，并重新站回分时均价或关键压力位时，再观察是否形成有效买点。"
+                textSize = 12f; setTextColor(Color.rgb(130, 220, 165)); setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
+            })
+        }
+        showScrollable(root, dp(360))
+        if (snapshot == null) loadData()
     }
 
     private fun openSellPanel() {
