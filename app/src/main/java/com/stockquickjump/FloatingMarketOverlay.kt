@@ -16,7 +16,8 @@ import android.widget.TextView
 class FloatingMarketOverlay(
     private val service: AccessibilityService,
     private val onQuickJump: (String) -> Unit,
-    private val currentStock: () -> Pair<String, String>?
+    private val currentStock: () -> Pair<String, String>?,
+    private val onReturnToSource: () -> Unit
 ) {
     private val wm = service.getSystemService(WindowManager::class.java)
     private var bubble: View? = null
@@ -27,6 +28,7 @@ class FloatingMarketOverlay(
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var mode: PanelMode = PanelMode.CLOSED
     private var rendering = false
+    private var returnButton: View? = null
 
     private enum class PanelMode { CLOSED, MENU, MARKET, BUY, SELL }
 
@@ -97,13 +99,13 @@ class FloatingMarketOverlay(
         val previousX = bubbleParams?.x
         val previousY = bubbleParams?.y
         val params = WindowManager.LayoutParams(
-            dp(42), dp(122), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            dp(42), dp(166), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.RIGHT or Gravity.TOP
             x = previousX ?: dp(4)
-            y = previousY ?: (service.resources.displayMetrics.heightPixels - dp(122)) / 2
+            y = previousY ?: (service.resources.displayMetrics.heightPixels - dp(166)) / 2
         }
         bubbleParams = params
         fun addSideButton(label: String, color: Int, action: () -> Unit) {
@@ -141,7 +143,7 @@ class FloatingMarketOverlay(
                                 params.x = (startX - dx.toInt()).coerceIn(0,
                                     service.resources.displayMetrics.widthPixels - dp(42))
                                 params.y = (startY + dy.toInt()).coerceIn(0,
-                                    service.resources.displayMetrics.heightPixels - dp(122))
+                                    service.resources.displayMetrics.heightPixels - dp(166))
                                 try { wm.updateViewLayout(bar, params) } catch (_: Exception) { }
                             }
                             true
@@ -158,11 +160,18 @@ class FloatingMarketOverlay(
             val lp = LinearLayout.LayoutParams(dp(34), dp(34))
             if (bar.childCount > 0) lp.topMargin = dp(4)
             bar.addView(button, lp)
+            if (label == "返") returnButton = button
         }
         addSideButton("市", Color.rgb(30, 105, 190)) { openMarketPanel() }
         addSideButton("买", Color.rgb(38, 145, 105)) { openBuyPanel() }
         addSideButton("卖", Color.rgb(190, 75, 65)) { openSellPanel() }
+        addSideButton("返", Color.rgb(105, 105, 125)) { onReturnToSource() }
+        returnButton?.visibility = View.GONE
         try { wm.addView(bar, params); bubble = bar } catch (_: Exception) { }
+    }
+
+    fun setReturnVisible(visible: Boolean) {
+        returnButton?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     fun update(snapshot: LadderSnapshot?) {
@@ -345,7 +354,7 @@ class FloatingMarketOverlay(
                 setPadding(0, dp(6), 0, dp(8))
                 setOnClickListener { onQuickJump(stock.second) }
             })
-            addClickableStock(root, stock.first, stock.second, "当前股")
+            addClickableStock(root, stock.first, stock.second, "当前股", showReason = true)
             val data = snapshot
             val matched = data?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == stock.second } }
             val leaders = matched?.stocks
@@ -365,7 +374,7 @@ class FloatingMarketOverlay(
                     text = "暂无可靠数据"; textSize = 12f; setTextColor(Color.LTGRAY)
                 })
             } else leaders.forEach { leader ->
-                addClickableStock(root, leader.name, leader.code,
+                addLeaderWithIntraday(root, leader,
                     if (leader.boards > 1) "${leader.boards}板" else "首板")
             }
             root.addView(TextView(service).apply {
@@ -447,7 +456,7 @@ class FloatingMarketOverlay(
                     text = "暂无可靠匹配"; textSize = 12f; setTextColor(Color.LTGRAY)
                 })
             } else leaders.forEach { leader ->
-                addClickableStock(root, leader.name, leader.code,
+                addLeaderWithIntraday(root, leader,
                     "${if (leader.boards > 0) leader.boards.toString() + "板" else "首板"} · ${leader.status}")
             }
 
@@ -460,6 +469,18 @@ class FloatingMarketOverlay(
         }
         showScrollable(root, dp(620))
         rendering = false
+    }
+
+    private fun addLeaderWithIntraday(root: LinearLayout, leader: LadderStock, note: String) {
+        addClickableStock(root, leader.name, leader.code, note, showReason = false)
+        val chart = IntradayChartView(service).apply {
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            contentDescription = "${leader.name} 分时走势"
+        }
+        root.addView(chart, LinearLayout.LayoutParams(-1, dp(58)).apply {
+            leftMargin = dp(6); rightMargin = dp(6); bottomMargin = dp(5)
+        })
+        IntradayDataRepository.load(leader.code) { points -> chart.setPoints(points) }
     }
 
     private fun buySignal(code: String, ladderSectorName: String?): String {
@@ -528,7 +549,7 @@ class FloatingMarketOverlay(
         val panelX = if (bubbleOnRight) bubbleRightOffset + dp(50) else bubbleLeft + dp(50)
         val panelWidth = minOf(dp(390), (screenWidth - panelX - dp(10)).coerceAtLeast(dp(1)))
         val panelHeight = minOf(requestedHeight, (screenHeight * 0.72f).toInt())
-        val bubbleTop = bubbleParams?.y ?: ((screenHeight - dp(122)) / 2)
+        val bubbleTop = bubbleParams?.y ?: ((screenHeight - dp(166)) / 2)
         val panelY = (bubbleTop + dp(61) - panelHeight / 2)
             .coerceIn(dp(8), (screenHeight - panelHeight - dp(8)).coerceAtLeast(dp(8)))
         val params = WindowManager.LayoutParams(
@@ -578,5 +599,6 @@ class FloatingMarketOverlay(
         closePanel()
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) { } }
         bubble = null
+        returnButton = null
     }
 }
