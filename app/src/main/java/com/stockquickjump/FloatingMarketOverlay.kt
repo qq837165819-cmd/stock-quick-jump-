@@ -120,7 +120,7 @@ class FloatingMarketOverlay(
         rendering = true
         val root = basePanel("市场情绪 · 全市场")
         val market = sentiment
-        val text = if (market == null) "市场数据读取中……" else {
+        val summaryText = if (market == null) "市场数据读取中……" else {
             val up = market.advancing?.toString() ?: "—"
             val down = market.declining?.toString() ?: "—"
             val flat = market.unchanged?.toString() ?: "—"
@@ -133,7 +133,7 @@ class FloatingMarketOverlay(
             "上涨 $up    下跌 $down    平盘 $flat\n成交额 $turnover\n涨停 $zt    跌停 $dt    炸板 $zb\n封板率 $rate    最高连板 $height"
         }
         root.addView(TextView(service).apply {
-            text = text; textSize = 13f; setTextColor(Color.rgb(225, 232, 240))
+            text = summaryText; textSize = 13f; setTextColor(Color.rgb(225, 232, 240))
             setPadding(dp(8), dp(8), dp(8), dp(8))
             background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
         })
