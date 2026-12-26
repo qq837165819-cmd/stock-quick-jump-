@@ -88,15 +88,9 @@ object FreeQuoteRepository {
     }
 
     private fun fetch(code: String): FreeQuoteSnapshot {
-        val market = when {
-            code.startsWith("6") -> "1"
-            code.startsWith("4") || code.startsWith("8") || code.startsWith("92") -> "0.899"
-            else -> "0"
-        }
+        val market = if (code.startsWith("6")) "1" else "0"
         val secid = "$market.$code"
-        val fields = "f43,f51,f52,f57,f58,f60,f170," +
-            "f39,f40,f37,f38,f35,f36,f33,f34,f31,f32," +
-            "f19,f20,f17,f18,f15,f16,f13,f14,f11,f12"
+        val fields = (1..60).joinToString(",") { "f$it" }
         val hosts = listOf("push2.eastmoney.com", "82.push2.eastmoney.com", "91.push2.eastmoney.com")
         var lastError: Throwable? = null
         for (host in hosts) {
