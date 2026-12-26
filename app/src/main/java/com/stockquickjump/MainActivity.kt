@@ -18,11 +18,11 @@ class MainActivity : Activity() {
         }
         layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.6.0"
+            text = "股票快跳 0.7.0"
         })
         layout.addView(TextView(this).apply {
             textSize = 14f
-            text = "支持长按/选择股票文字及图片中文 OCR；识别后自动搜索股票、确认对应结果并尝试进入日 K 线页面。支持优先操作分屏中的同花顺窗口。"
+            text = "新增独立情报悬浮入口：查看昨日行业连板梯队、前排与中军候选；在面板内快跳当前股票。原同花顺顶部股票名称点击不再拦截。"
         })
         layout.addView(TextView(this).apply {
             textSize = 13f
