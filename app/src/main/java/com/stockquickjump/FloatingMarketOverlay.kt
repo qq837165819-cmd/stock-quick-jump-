@@ -94,14 +94,16 @@ class FloatingMarketOverlay(
                 setStroke(dp(1), Color.argb(150, 100, 120, 145))
             }
         }
+        val previousX = bubbleParams?.x
+        val previousY = bubbleParams?.y
         val params = WindowManager.LayoutParams(
             dp(42), dp(122), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.RIGHT or Gravity.TOP
-            x = dp(4)
-            y = (service.resources.displayMetrics.heightPixels - dp(122)) / 2
+            x = previousX ?: dp(4)
+            y = previousY ?: (service.resources.displayMetrics.heightPixels - dp(122)) / 2
         }
         bubbleParams = params
         fun addSideButton(label: String, color: Int, action: () -> Unit) {
