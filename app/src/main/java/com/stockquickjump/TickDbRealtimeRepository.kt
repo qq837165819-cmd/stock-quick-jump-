@@ -28,6 +28,8 @@ data class TickDbLiveSnapshot(
     val buyVolume: Double,
     val sellVolume: Double,
     val updatedAt: Long,
+    val bidChangePercent: Double?,
+    val askChangePercent: Double?,
     val connection: String
 ) {
     val bidQuantity: Double get() = bids.sumOf { it.quantity }
@@ -51,6 +53,8 @@ object TickDbRealtimeRepository {
     private var snapshot: TickDbLiveSnapshot? = null
     private var buyVolume = 0.0
     private var sellVolume = 0.0
+    private var previousBidQuantity: Double? = null
+    private var previousAskQuantity: Double? = null
 
     @Synchronized
     fun start(context: Context, symbol: String, onUpdate: (TickDbLiveSnapshot) -> Unit) {
@@ -77,6 +81,8 @@ object TickDbRealtimeRepository {
         reconnectAttempt = 0
         buyVolume = 0.0
         sellVolume = 0.0
+        previousBidQuantity = null
+        previousAskQuantity = null
         snapshot = emptySnapshot(normalized, "正在连接 TickDB…")
         connect()
     }
@@ -141,12 +147,24 @@ object TickDbRealtimeRepository {
                 timestamp = data.longValue("timestamp") ?: current.timestamp,
                 updatedAt = System.currentTimeMillis()
             )
-            "depth" -> current.copy(
-                bids = parseLevels(data.optJSONArray("bids") ?: data.optJSONArray("buy")),
-                asks = parseLevels(data.optJSONArray("asks") ?: data.optJSONArray("sell")),
-                timestamp = data.longValue("timestamp") ?: current.timestamp,
-                updatedAt = System.currentTimeMillis()
-            )
+            "depth" -> {
+                val bids = parseLevels(data.optJSONArray("bids") ?: data.optJSONArray("buy"))
+                val asks = parseLevels(data.optJSONArray("asks") ?: data.optJSONArray("sell"))
+                val bidTotal = bids.sumOf { it.quantity }
+                val askTotal = asks.sumOf { it.quantity }
+                val bidDelta = changePercent(previousBidQuantity, bidTotal)
+                val askDelta = changePercent(previousAskQuantity, askTotal)
+                previousBidQuantity = bidTotal
+                previousAskQuantity = askTotal
+                current.copy(
+                    bids = bids,
+                    asks = asks,
+                    bidChangePercent = bidDelta,
+                    askChangePercent = askDelta,
+                    timestamp = data.longValue("timestamp") ?: current.timestamp,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
             "trade" -> {
                 val side = data.optString("side", data.optString("direction", "")).lowercase()
                 val qty = data.number("quantity", "volume", "size", "qty") ?: 0.0
@@ -212,8 +230,13 @@ object TickDbRealtimeRepository {
 
     private fun emptySnapshot(symbol: String, state: String) = TickDbLiveSnapshot(
         symbol, null, null, null, emptyList(), emptyList(), null, null, null,
-        0.0, 0.0, System.currentTimeMillis(), state
+        0.0, 0.0, System.currentTimeMillis(), null, null, state
     )
+
+    private fun changePercent(previous: Double?, current: Double): Double? {
+        if (previous == null || previous <= 0.0) return null
+        return (current - previous) * 100.0 / previous
+    }
 
     private fun normalizeSymbol(code: String): String {
         val value = code.trim().uppercase()
