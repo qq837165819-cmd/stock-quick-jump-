@@ -44,7 +44,6 @@ class StockJumpAccessibilityService : AccessibilityService() {
         // Keep the controls pinned to the right in every app. A stock tap from
         // WeChat/other apps must not remove the overlay before the user can read it.
         marketOverlay.attach()
-        if (pkg != stockPackage) lastExternalPackage = pkg
 
         // Stock-title taps are no longer intercepted. The user opens the floating
         // intelligence panel explicitly, preserving Tonghuashun original gestures.
@@ -78,6 +77,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
                 .mapNotNull { StockResolver.resolve(it) }
                 .firstOrNull()
             if (tappedStock != null) {
+                lastExternalPackage = pkg
                 jumpToStock(tappedStock.second)
                 return
             }
@@ -86,6 +86,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
                 (source != null && source.isClickable &&
                     source.text.isNullOrBlank() &&
                     source.contentDescription.isNullOrBlank())) {
+                lastExternalPackage = pkg
                 requestOcrScreenshot()
                 return
             }
@@ -189,6 +190,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
     }
 
     private fun handleTextEvent(event: AccessibilityEvent) {
+        event.packageName?.toString()?.takeIf { it != stockPackage && it != packageName }?.let { lastExternalPackage = it }
         val candidates = mutableListOf<String>()
         event.text?.forEach { candidates.add(it?.toString().orEmpty()) }
         event.contentDescription?.toString()?.let { candidates.add(it) }
