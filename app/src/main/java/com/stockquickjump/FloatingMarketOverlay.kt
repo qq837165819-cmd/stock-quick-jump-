@@ -171,6 +171,7 @@ class FloatingMarketOverlay(
         mode = PanelMode.MARKET
         renderMarketPanel()
         if (sentiment == null) loadMarketSentiment()
+        if (snapshot == null) loadData()
         refreshHandler.removeCallbacks(periodicRefresh)
         refreshHandler.postDelayed(periodicRefresh, 30_000L)
     }
@@ -454,6 +455,7 @@ class FloatingMarketOverlay(
             snapshot = result
             if (mode == PanelMode.SELL) renderSellPanel()
             else if (mode == PanelMode.BUY) renderBuyPanel()
+            else if (mode == PanelMode.MARKET) renderMarketPanel()
         }
     }
 
