@@ -272,7 +272,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
         }
         val launch = packageManager.getLaunchIntentForPackage(source)
         if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             startActivity(launch)
         } else {
             performGlobalAction(GLOBAL_ACTION_BACK)
