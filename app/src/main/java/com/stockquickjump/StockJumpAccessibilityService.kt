@@ -264,22 +264,28 @@ class StockJumpAccessibilityService : AccessibilityService() {
     }
 
     private fun returnToSourceApp() {
-        val source = lastExternalPackage
         marketOverlay.setReturnVisible(false)
-        if (source.isNullOrBlank()) {
+        // Do not relaunch the source app: its launcher intent resets it to the
+        // home/search screen. Unwind Tonghuashun's navigation stack instead,
+        // until Android exposes the exact app that was underneath it.
+        fun stepBack(count: Int) {
             performGlobalAction(GLOBAL_ACTION_BACK)
-            return
+            handler.postDelayed({
+                val activePackage = rootInActiveWindow?.packageName?.toString()
+                if (activePackage == stockPackage && count < 6) {
+                    stepBack(count + 1)
+                } else if (activePackage != null && activePackage != stockPackage) {
+                    lastExternalPackage = activePackage
+                }
+            }, 280)
         }
-        val launch = packageManager.getLaunchIntentForPackage(source)
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            startActivity(launch)
-        } else {
-            performGlobalAction(GLOBAL_ACTION_BACK)
-        }
+        stepBack(0)
     }
 
     private fun jumpToStock(code: String) {
+        // Once a stock is selected, remove the information popup so it never
+        // covers the K-line chart. The small right-side controls remain visible.
+        marketOverlay.closeForStockJump()
         val now = android.os.SystemClock.elapsedRealtime()
         if (code == lastCode && now - lastJumpAt < 1800) return
         lastCode = code
