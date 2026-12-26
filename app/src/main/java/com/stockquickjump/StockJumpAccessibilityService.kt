@@ -190,7 +190,9 @@ class StockJumpAccessibilityService : AccessibilityService() {
 
 
     private fun detectCurrentStock(): Pair<String, String>? {
-        val root = findTonghuashunRoot() ?: return null
+        // The OCR cache must remain usable even if Tonghuashun exposes no
+        // accessibility root for its custom-drawn quote header.
+        val root = findTonghuashunRoot()
         val screenHeight = resources.displayMetrics.heightPixels
         val titleCandidates = mutableListOf<String>()
         fun scan(node: AccessibilityNodeInfo?, depth: Int) {
@@ -209,9 +211,8 @@ class StockJumpAccessibilityService : AccessibilityService() {
             }
             for (i in 0 until node.childCount) scan(node.getChild(i), depth + 1)
         }
-        scan(root, 0)
-        // No stale fallback: if Tonghuashun does not expose its current title,
-        // show "unrecognized" rather than another stock's data.
+        if (root != null) scan(root, 0)
+        // If the accessibility tree is unavailable, use the latest title-strip OCR result.
         return titleCandidates.asSequence()
             .mapNotNull { StockResolver.resolve(it) }
             .distinctBy { it.second }
@@ -292,8 +293,10 @@ class StockJumpAccessibilityService : AccessibilityService() {
                 // and all quote rows; retain the centered name/code title area.
                 val left = (bitmap.width * 0.28f).toInt().coerceIn(0, bitmap.width - 1)
                 val right = (bitmap.width * 0.76f).toInt().coerceIn(left + 1, bitmap.width)
-                val top = (bitmap.height * 0.095f).toInt().coerceIn(0, bitmap.height - 1)
-                val bottom = (bitmap.height * 0.235f).toInt().coerceIn(top + 1, bitmap.height)
+                // The actual Tonghuashun title and its six-digit code sit lower
+                // than the previous crop. Include both rows, but exclude quote data below.
+                val top = (bitmap.height * 0.17f).toInt().coerceIn(0, bitmap.height - 1)
+                val bottom = (bitmap.height * 0.39f).toInt().coerceIn(top + 1, bitmap.height)
                 val strip = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
                 bitmap.recycle()
 
