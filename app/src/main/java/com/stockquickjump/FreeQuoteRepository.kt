@@ -137,9 +137,9 @@ object FreeQuoteRepository {
                 val lastPrice = number("f43").takeIf { it > 0.0 }
                 val limitUp = number("f51").takeIf { it > 0.0 }
                 val bid1 = bids.firstOrNull()
-                val sealed = lastPrice != null && limitUp != null && bid1 != null &&
+                val isBoardSealed = lastPrice != null && limitUp != null && bid1 != null &&
                     lastPrice >= limitUp - 0.011 && bid1.price >= limitUp - 0.011
-                val sealQty = if (sealed) bid1?.quantity ?: 0.0 else 0.0
+                val sealQty = if (isBoardSealed) bid1?.quantity ?: 0.0 else 0.0
                 val change = if (previousSealQuantity > 0.0) {
                     ((sealQty - previousSealQuantity) / previousSealQuantity) * 100.0
                 } else null
@@ -153,7 +153,7 @@ object FreeQuoteRepository {
                     asks = asks,
                     bidTotal = bids.sumOf { it.quantity },
                     askTotal = asks.sumOf { it.quantity },
-                    isSealed = sealed,
+                    isSealed = isBoardSealed,
                     sealQuantity = sealQty,
                     sealChangePercent = change
                 )
