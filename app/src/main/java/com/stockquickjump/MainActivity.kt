@@ -2,11 +2,15 @@ package com.stockquickjump
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -14,19 +18,57 @@ class MainActivity : Activity() {
         StockResolver.initialize(applicationContext)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 48, 32, 32)
+            setPadding(32, 40, 32, 32)
         }
         layout.addView(TextView(this).apply {
             textSize = 22f
-            text = "股票快跳 0.7.0"
+            text = "股票快跳 0.9.0"
         })
         layout.addView(TextView(this).apply {
             textSize = 14f
-            text = "新增独立情报悬浮入口：查看昨日行业连板梯队、前排与中军候选；在面板内快跳当前股票。原同花顺顶部股票名称点击不再拦截。"
+            text = "市场情绪与当前股票买卖确认分开显示。卖出预警将接入 TickDB 实时行情，辅助观察盘口承接、买卖盘变化和逐笔成交。"
+            setPadding(0, 10, 0, 12)
         })
         layout.addView(TextView(this).apply {
-            textSize = 13f
-            text = "提示：自动操作效果取决于同花顺当前版本及其无障碍节点是否开放；图片 OCR 需要 Android 11 或更高版本，且受页面防截屏限制。"
+            textSize = 16f
+            text = "TickDB 实时行情配置"
+        })
+        val keyInput = EditText(this).apply {
+            hint = "粘贴 TickDB API Key"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setText(TickDbKeyStore.read(this@MainActivity).orEmpty())
+        }
+        layout.addView(keyInput)
+        layout.addView(Button(this).apply {
+            text = "安全保存 API Key"
+            setOnClickListener {
+                val key = keyInput.text?.toString().orEmpty().trim()
+                if (key.isBlank()) {
+                    Toast.makeText(this@MainActivity, "请先粘贴 API Key", Toast.LENGTH_SHORT).show()
+                } else {
+                    runCatching { TickDbKeyStore.save(this@MainActivity, key) }
+                        .onSuccess { Toast.makeText(this@MainActivity, "已使用 Android Keystore 加密保存", Toast.LENGTH_LONG).show() }
+                        .onFailure { Toast.makeText(this@MainActivity, "保存失败：${it.message}", Toast.LENGTH_LONG).show() }
+                }
+            }
+        })
+        layout.addView(Button(this).apply {
+            text = "清除 API Key"
+            setOnClickListener {
+                TickDbKeyStore.clear(this@MainActivity)
+                keyInput.setText("")
+                Toast.makeText(this@MainActivity, "本机 API Key 已清除", Toast.LENGTH_SHORT).show()
+            }
+        })
+        layout.addView(Button(this).apply {
+            text = "打开 TickDB 注册 / 获取 Key"
+            setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://tickdb.ai"))) }
+        })
+        layout.addView(TextView(this).apply {
+            textSize = 12f
+            text = "注意：免费试用不一定包含 A 股五档盘口和逐笔成交。需确认账户套餐已开通 A 股 depth、trade 权限。API Key 只保存在本机加密区，不写入公开代码仓库。"
+            setPadding(0, 8, 0, 14)
         })
         layout.addView(Button(this).apply {
             text = "开启无障碍自动跳转"
