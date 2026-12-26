@@ -25,6 +25,8 @@ class StockJumpAccessibilityService : AccessibilityService() {
     private var lastCode: String? = null
     private var lastOcrAt = 0L
     private var lastExternalPackage: String? = null
+    private var returnPackage: String? = null
+    private var lastSelectedStock: Pair<String, String>? = null
     private val stockPackage = "com.hexin.plat.android"
     private val textRecognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
@@ -78,6 +80,8 @@ class StockJumpAccessibilityService : AccessibilityService() {
                 .firstOrNull()
             if (tappedStock != null) {
                 lastExternalPackage = pkg
+                if (returnPackage == null) returnPackage = pkg
+                lastSelectedStock = tappedStock
                 jumpToStock(tappedStock.second)
                 return
             }
@@ -87,6 +91,7 @@ class StockJumpAccessibilityService : AccessibilityService() {
                     source.text.isNullOrBlank() &&
                     source.contentDescription.isNullOrBlank())) {
                 lastExternalPackage = pkg
+                if (returnPackage == null) returnPackage = pkg
                 requestOcrScreenshot()
                 return
             }
@@ -173,20 +178,31 @@ class StockJumpAccessibilityService : AccessibilityService() {
     private fun detectCurrentStock(): Pair<String, String>? {
         val root = findTonghuashunRoot() ?: return null
         val screenHeight = resources.displayMetrics.heightPixels
-        val candidates = mutableListOf<String>()
+        val titleCandidates = mutableListOf<String>()
+        val pageCandidates = mutableListOf<String>()
         fun scan(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 18) return
+            if (node == null || depth > 22) return
             val bounds = android.graphics.Rect()
             node.getBoundsInScreen(bounds)
-            if (bounds.height() > 0 && bounds.top >= screenHeight * 0.02f &&
-                bounds.bottom <= screenHeight * 0.16f) {
-                node.text?.toString()?.let { candidates.add(it) }
-                node.contentDescription?.toString()?.let { candidates.add(it) }
+            val text = node.text?.toString()
+            val desc = node.contentDescription?.toString()
+            if (bounds.height() > 0) {
+                if (bounds.top >= screenHeight * 0.015f && bounds.bottom <= screenHeight * 0.24f) {
+                    if (!text.isNullOrBlank()) titleCandidates.add(text)
+                    if (!desc.isNullOrBlank()) titleCandidates.add(desc)
+                }
+                if (bounds.top >= 0 && bounds.bottom <= screenHeight * 0.65f) {
+                    if (!text.isNullOrBlank()) pageCandidates.add(text)
+                    if (!desc.isNullOrBlank()) pageCandidates.add(desc)
+                }
             }
             for (i in 0 until node.childCount) scan(node.getChild(i), depth + 1)
         }
         scan(root, 0)
-        return candidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()
+        titleCandidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()?.let { return it }
+        pageCandidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()?.let { return it }
+        // Tonghuashun sometimes draws the quote title on a canvas with no accessible text.
+        return lastSelectedStock ?: lastCode?.let { StockResolver.resolve(it) }
     }
 
     private fun handleTextEvent(event: AccessibilityEvent) {
@@ -208,6 +224,8 @@ class StockJumpAccessibilityService : AccessibilityService() {
         }
         val found = candidates.asSequence().mapNotNull { StockResolver.resolve(it) }.firstOrNull()
             ?: return
+        if (returnPackage == null) returnPackage = event.packageName?.toString()
+        lastSelectedStock = found
         jumpToStock(found.second)
     }
 
@@ -265,10 +283,20 @@ class StockJumpAccessibilityService : AccessibilityService() {
 
     private fun returnToSourceApp() {
         marketOverlay.setReturnVisible(false)
-        // The stock app was opened above the originating app as a separate task.
-        // A single system Back returns to that previous task. Repeating Back can
-        // pop the source app too, which is why Build 79 sometimes exited Tonghuashun
-        // and then immediately exited the app underneath it.
+        val source = returnPackage ?: lastExternalPackage
+        returnPackage = null
+        if (!source.isNullOrBlank() && source != stockPackage && source != packageName) {
+            // Reorder the existing source task to the foreground; this should
+            // preserve the exact activity and scroll position if that task remains alive.
+            val launch = packageManager.getLaunchIntentForPackage(source)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                try {
+                    startActivity(launch)
+                    return
+                } catch (_: Exception) { }
+            }
+        }
         performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
