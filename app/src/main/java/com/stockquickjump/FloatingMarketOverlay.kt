@@ -192,11 +192,11 @@ class FloatingMarketOverlay(
         if (mode != PanelMode.SELL || rendering) return
         removePanelView()
         rendering = true
-        val root = basePanel("卖出预警 · 当前股票")
+        val root = basePanel("买卖确认 · 当前股票")
         val stock = currentStock()
         if (stock == null) {
             root.addView(TextView(service).apply {
-                text = "暂未识别当前股票。请先切换到同花顺个股分时或日K界面，再打开卖出预警。"
+                text = "暂未识别当前股票。请先切换到同花顺个股分时或日K界面，再打开本面板。"
                 textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(12), 0, dp(12))
             })
         } else {
@@ -212,36 +212,88 @@ class FloatingMarketOverlay(
 
             val data = snapshot
             val matched = data?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == stock.second } }
-            if (matched == null) {
-                root.addView(TextView(service).apply {
-                    text = "板块关联：暂未从昨日梯队中匹配到该股票。"
-                    textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(8), 0, dp(5))
-                })
-            } else {
-                val item = matched.stocks.first { it.code == stock.second }
-                root.addView(TextView(service).apply {
-                    text = "所属梯队：${matched.name}\n昨日梯队：${if (item.boards > 0) item.boards.toString() + "板" else "首板"} · 状态：${item.status}"
-                    textSize = 13f; setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(8), 0, dp(5))
-                })
-                val leaders = matched.stocks.sortedWith(compareByDescending<LadderStock> { it.boards }.thenBy { it.sourceOrder }).take(4)
-                root.addView(TextView(service).apply {
-                    text = "板块前排：" + leaders.joinToString("、") { "${it.name} ${if (it.boards > 0) it.boards.toString() + "板" else "首板"}" }
-                    textSize = 12f; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(5))
-                })
-                val frontCodes = leaders.map { it.code }.toSet()
-                val middle = matched.stocks.filter { it.code !in frontCodes && it.marketCapYi != null }
-                    .maxByOrNull { it.marketCapYi ?: 0.0 }
-                root.addView(TextView(service).apply {
-                    text = if (middle != null) "中军观察候选：${middle.name}" else "中军观察候选：暂无可识别数据"
-                    textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(4), 0, dp(5))
-                })
+            val target = matched?.stocks?.firstOrNull { it.code == stock.second }
+            val leaders = matched?.stocks
+                ?.sortedWith(compareByDescending<LadderStock> { it.boards }.thenBy { it.sourceOrder })
+                ?.take(4).orEmpty()
+            val brokenLeaders = leaders.count { it.status == "炸板" || it.status == "冲击失败" }
+            val sealedLeaders = leaders.count { it.status == "封板" || it.status == "封板（曾炸）" || it.status == "一字板" }
+
+            root.addView(TextView(service).apply {
+                text = "一、板块与前排（昨日收盘梯队参考）"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(5))
+            })
+            val sectorText = when {
+                matched == null -> "板块关联：未匹配到昨日梯队，暂不能判断板块强弱。"
+                matched.sealed == 0 && matched.broken > 0 -> "板块状态：昨日梯队封板为零、炸板/冲击失败 ${matched.broken} 只，偏弱。"
+                matched.broken > matched.sealed -> "板块状态：昨日梯队炸板/冲击失败（${matched.broken}）多于封板（${matched.sealed}），分歧偏大。"
+                else -> "板块状态：昨日梯队封板 ${matched.sealed} 只、炸板/冲击失败 ${matched.broken} 只，历史梯队相对占优；不代表盘中实时强度。"
             }
+            root.addView(TextView(service).apply {
+                text = sectorText
+                textSize = 12f; setTextColor(Color.rgb(255, 211, 120)); setPadding(dp(8), dp(5), dp(8), dp(5))
+            })
+            root.addView(TextView(service).apply {
+                text = if (matched == null) "板块前排：暂无可靠匹配"
+                    else "板块前排：${leaders.joinToString("、") { "${it.name} ${if (it.boards > 0) it.boards.toString() + "板" else "首板"}（${it.status}）" }}"
+                textSize = 12f; setTextColor(Color.WHITE); setPadding(dp(8), dp(4), dp(8), dp(5))
+            })
+
+            root.addView(TextView(service).apply {
+                text = "二、当前个股诊断"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(5))
+            })
+            val historicalStatus = target?.status ?: "未进入昨日梯队"
+            val diagnosis = when {
+                target == null -> "个股状态：昨日梯队未匹配。需要实时分时、成交和盘口数据才能判断是个股掉队还是正常分歧。"
+                target.status == "炸板" || target.status == "冲击失败" ->
+                    "个股状态：昨日记录为${target.status}。若盘中板块和前排仍强、个股回落后有持续承接并重新放量上攻，才可列入分歧修复观察；不能仅凭回拉认定洗盘。"
+                target.status == "封板（曾炸）" ->
+                    "个股状态：昨日曾炸后封住。说明曾有分歧，不等于今天仍强；需核对当前封单、回封质量及板块同步性。"
+                else -> "个股状态：昨日记录为${historicalStatus}。该记录只作背景，不能替代当前分时判断。"
+            }
+            root.addView(TextView(service).apply {
+                text = diagnosis
+                textSize = 12f; setTextColor(Color.rgb(225, 232, 240)); setPadding(dp(8), dp(5), dp(8), dp(5))
+            })
+
+            root.addView(TextView(service).apply {
+                text = "三、买入确认 / 卖出风险（实时条件）"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(5))
+            })
+            val buyRules = "买入确认观察：①板块指数与涨停前排没有同步转弱；②个股炸板后回落幅度收敛、低位承接持续；③成交重新放大且主动买盘增强；④重新站回关键分时均价/压力位并出现有效回封。"
+            val sellRules = "卖出风险观察：①板块前排批量炸板或高标跳水；②个股反复开板、封单持续减少；③回落放量、反抽无量且弱于板块；④跌破分时均价后无法收回。"
+            root.addView(TextView(service).apply {
+                text = buyRules
+                textSize = 12f; setTextColor(Color.rgb(130, 220, 165)); setPadding(dp(8), dp(5), dp(8), dp(5))
+            })
+            root.addView(TextView(service).apply {
+                text = sellRules
+                textSize = 12f; setTextColor(Color.rgb(255, 150, 130)); setPadding(dp(8), dp(5), dp(8), dp(5))
+            })
+
+            val preliminary = when {
+                matched != null && matched.broken > matched.sealed && brokenLeaders >= 2 ->
+                    "初步倾向：板块/前排历史梯队偏弱，优先防范板块退潮；不是实时结论。"
+                matched != null && sealedLeaders > brokenLeaders && (target?.status == "炸板" || target?.status == "冲击失败") ->
+                    "初步倾向：板块历史梯队相对占优、个股曾炸板，列入个股分歧观察；是否洗盘尚不能确认。"
+                else -> "初步倾向：证据不足，暂不判定洗盘或退潮，等待实时信号。"
+            }
+            root.addView(TextView(service).apply {
+                text = preliminary
+                textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = GradientDrawable().apply { setColor(Color.rgb(48, 59, 73)); cornerRadius = dp(8).toFloat() }
+            })
         }
         root.addView(TextView(service).apply {
-            text = "预警状态：当前版本尚未接入实时盘口/逐笔数据，因此不生成封单骤减、炸板或卖出信号。上述内容仅作昨日梯队与板块关联参考。"
+            text = "数据边界：当前只接入昨日收盘梯队，尚未接入实时个股分时、板块指数、逐笔主动买卖和五档封单变化。因此上面的初步倾向只用于历史背景筛查；“洗盘/承接确认”和自动买卖预警暂不启用，不会把缺失数据伪装成实时信号。"
             textSize = 11f; setTextColor(Color.rgb(255, 180, 120)); setPadding(0, dp(10), 0, dp(4))
         })
-        showPanel(root, dp(390))
+        showScrollable(root, dp(560))
         rendering = false
     }
 
