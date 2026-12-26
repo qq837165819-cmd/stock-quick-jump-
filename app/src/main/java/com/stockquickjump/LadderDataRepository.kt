@@ -11,6 +11,7 @@ data class LadderStock(
     val industry: String,
     val boards: Int,
     val status: String,
+    val marketCapYi: Double?,
     val detail: String,
     val sourceOrder: Int
 )
@@ -104,7 +105,7 @@ object LadderDataRepository {
                 detail.contains("封板") || board > 0 -> "封板"
                 else -> "观察"
             }
-            rows[code] = LadderStock(name, code, industry, board, status, detail, order++)
+            val marketCap = Regex("总市值\\\\s*([0-9.]+)亿").find(detail)?.groupValues?.getOrNull(1)?.toDoubleOrNull()\n            rows[code] = LadderStock(name, code, industry, board, status, marketCap, detail, order++)
         }
 
         // Fallback for pages whose stock cards are rendered without individually
