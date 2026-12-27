@@ -256,7 +256,7 @@ class FloatingMarketOverlay(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                colors = intArrayOf(Color.rgb(39, 51, 68), Color.rgb(19, 26, 38))
+                setColors(intArrayOf(Color.rgb(39, 51, 68), Color.rgb(19, 26, 38)))
                 orientation = GradientDrawable.Orientation.TL_BR
                 cornerRadius = dp(14).toFloat()
                 setStroke(dp(1), Color.rgb(92, 116, 145))
