@@ -59,6 +59,72 @@ class FloatingMarketOverlay(
 
     private fun dp(v: Int) = (v * service.resources.displayMetrics.density).toInt()
 
+    private fun addSignalCard(root: LinearLayout, title: String, message: String, accent: Int) {
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(29, 39, 53))
+                cornerRadius = dp(11).toFloat()
+                setStroke(dp(1), Color.argb(150, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            }
+        }
+        card.addView(TextView(service).apply {
+            text = title
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(accent)
+        })
+        card.addView(TextView(service).apply {
+            text = message
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(242, 246, 250))
+            setPadding(0, dp(4), 0, 0)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(5)
+            bottomMargin = dp(8)
+        })
+    }
+
+    private fun addMetricStrip(root: LinearLayout, metrics: List<Triple<String, String, Int>>) {
+        val strip = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(29, 39, 53))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(54, 70, 91))
+            }
+            setPadding(dp(4), dp(9), dp(4), dp(9))
+        }
+        metrics.forEach { (label, value, color) ->
+            val cell = LinearLayout(service).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            cell.addView(TextView(service).apply {
+                text = value
+                textSize = 19f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(color)
+                gravity = Gravity.CENTER
+            })
+            cell.addView(TextView(service).apply {
+                text = label
+                textSize = 10f
+                setTextColor(Color.rgb(164, 178, 196))
+                gravity = Gravity.CENTER
+            })
+            strip.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        root.addView(strip, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(5)
+            bottomMargin = dp(8)
+        })
+    }
+
     private fun stockReason(code: String): String {
         val detail = snapshot?.allStocks?.firstOrNull { it.code == code }?.detail ?: return "涨停原因：暂无公开归因"
         val codeIndex = detail.indexOf(code)
@@ -74,16 +140,17 @@ class FloatingMarketOverlay(
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(35, 47, 62))
-                cornerRadius = dp(7).toFloat()
+                setColor(Color.rgb(31, 43, 59))
+                cornerRadius = dp(9).toFloat()
+                setStroke(dp(1), Color.rgb(48, 65, 86))
             }
             setOnClickListener { onQuickJump(code) }
         }
         row.addView(TextView(service).apply {
             text = if (note.isBlank()) "$name  $code" else "$name  $code  $note"
-            textSize = 12f
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             maxLines = 1
@@ -231,17 +298,37 @@ class FloatingMarketOverlay(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(22, 29, 40))
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.rgb(80, 100, 125))
+                orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                colors = intArrayOf(Color.rgb(18, 27, 40), Color.rgb(13, 20, 31))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(65, 83, 106))
             }
         }
-        val header = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val header = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(4))
+        }
         header.addView(TextView(service).apply {
-            text = title; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-        }, LinearLayout.LayoutParams(0, dp(40), 1f))
-        if (showBack) header.addView(Button(service).apply { text = "返回"; setOnClickListener { openMenu() } })
-        header.addView(Button(service).apply { text = "关闭"; setOnClickListener { closePanel() } })
+            text = title
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(245, 248, 252))
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        fun headerAction(label: String, action: () -> Unit): TextView = TextView(service).apply {
+            text = label
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(204, 216, 230))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(38, 51, 68))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener { action() }
+        }
+        if (showBack) header.addView(headerAction("返回") { openMenu() }, LinearLayout.LayoutParams(-2, dp(32)).apply { rightMargin = dp(6) })
+        header.addView(headerAction("关闭") { closePanel() }, LinearLayout.LayoutParams(-2, dp(32)))
         root.addView(header)
         return root
     }
@@ -308,6 +395,14 @@ class FloatingMarketOverlay(
             val height = market.maxBoards?.let { "${it}板" } ?: "—"
             val rate = market.sealRate?.let { String.format(java.util.Locale.CHINA, "%.1f%%", it) } ?: "—"
             "上涨 $up    下跌 $down    平盘 $flat\n成交额 $turnover\n涨停 $zt    跌停 $dt    炸板 $zb\n封板率 $rate    最高连板 $height"
+        }
+        if (market != null) {
+            addMetricStrip(root, listOf(
+                Triple("涨停", market.limitUps?.toString() ?: "—", Color.rgb(255, 105, 125)),
+                Triple("跌停", market.limitDowns?.toString() ?: "—", Color.rgb(86, 166, 245)),
+                Triple("炸板", market.brokenBoards?.toString() ?: "—", Color.rgb(255, 174, 105)),
+                Triple("封板率", market.sealRate?.let { String.format(java.util.Locale.CHINA, "%.0f%%", it) } ?: "—", Color.rgb(100, 211, 164))
+            ))
         }
         root.addView(TextView(service).apply {
             text = summaryText; textSize = 13f; setTextColor(Color.rgb(225, 232, 240))
@@ -408,6 +503,13 @@ class FloatingMarketOverlay(
                 textSize = 13f; typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(5), 0, dp(8))
             })
+            val signal = buySignal(stock.second, matched?.name)
+            val signalColor = when {
+                signal.contains("未通过") || signal.contains("未成立") -> Color.rgb(255, 125, 115)
+                signal.contains("观察") -> Color.rgb(255, 196, 95)
+                else -> Color.rgb(93, 205, 157)
+            }
+            addSignalCard(root, "买入确认 · 辅助判断", signal, signalColor)
             val summary = LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
@@ -479,6 +581,16 @@ class FloatingMarketOverlay(
             text = (sectorName ?: "当前股票所属板块") + " · 仅统计昨日该板块涨停股"
             textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(5), 0, dp(8))
         })
+        if (stock != null) {
+            val signal = sellSignal(stock.second, sectorName)
+            val signalColor = when {
+                signal.contains("极高") -> Color.rgb(255, 105, 105)
+                signal.contains("偏高") -> Color.rgb(255, 166, 105)
+                signal.contains("留意") -> Color.rgb(255, 202, 105)
+                else -> Color.rgb(92, 199, 153)
+            }
+            addSignalCard(root, "当前个股 · 风险提示", signal, signalColor)
+        }
         val members = leguSnapshot?.stocks.orEmpty().filter { sectorName == null || it.industry == sectorName }
         val avg = members.takeIf { it.isNotEmpty() }?.map { it.changePct }?.average()
         val continued = members.count { it.changePct >= 9.5 && it.boards >= 2 }
