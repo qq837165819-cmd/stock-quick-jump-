@@ -100,7 +100,7 @@ export class StockDirectoryService {
 
   static resolve(input: string): StockMatch | null {
     const value = input.replace(/\u3000/g, ' ').trim();
-    const codeMatch = value.match(/(?<!\d)(\d{6})(?!\d)/);
+    const codeMatch = value.match(/\\d{6}/);
     if (codeMatch !== null) {
       const code = codeMatch[1];
       let name = '股票 ' + code;
