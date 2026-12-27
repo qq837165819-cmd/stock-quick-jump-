@@ -645,6 +645,7 @@ class FloatingMarketOverlay(
             performanceLoading = false
             if (result != null) yesterdayPerformance = result
             if (mode == PanelMode.SELL) renderSellPanel()
+            else if (mode == PanelMode.MARKET) renderMarketPanel()
         }
     }
     private fun addLeaderWithIntraday(root: LinearLayout, leader: LadderStock, note: String) {
