@@ -1,0 +1,10 @@
+{
+  "name": "stock-quick-jump-harmony",
+  "version": "0.1.0",
+  "description": "Stock Quick Jump native HarmonyOS application",
+  "main": "",
+  "author": "StockQuickJump",
+  "license": "UNLICENSED",
+  "dependencies": {},
+  "devDependencies": {}
+}
