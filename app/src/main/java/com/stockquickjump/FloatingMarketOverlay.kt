@@ -39,8 +39,8 @@ class FloatingMarketOverlay(
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var panel: View? = null
     private var snapshot: LadderSnapshot? = null
-    private var leguSnapshot: LeguYesterdaySnapshot? = null
-    private var leguLoading = false
+    private var yesterdayPerformance: YesterdayPerformanceSnapshot? = null
+    private var performanceLoading = false
     private var sentiment: MarketSentimentSnapshot? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var mode: PanelMode = PanelMode.CLOSED
@@ -54,6 +54,7 @@ class FloatingMarketOverlay(
             if (mode !in listOf(PanelMode.MARKET, PanelMode.BUY, PanelMode.SELL)) return
             loadMarketSentiment()
             loadData()
+            if (mode == PanelMode.SELL) loadYesterdayPerformance()
             refreshHandler.postDelayed(this, 10_000L)
         }
     }
@@ -481,7 +482,7 @@ class FloatingMarketOverlay(
         closePanel()
         mode = PanelMode.SELL
         renderSellPanel()
-        if (leguSnapshot == null && !leguLoading) loadLeguYesterday()
+        if (yesterdayPerformance == null && !performanceLoading) loadYesterdayPerformance()
         if (snapshot == null) loadData()
         refreshHandler.removeCallbacks(periodicRefresh)
         refreshHandler.postDelayed(periodicRefresh, 10_000L)
@@ -493,18 +494,24 @@ class FloatingMarketOverlay(
         rendering = true
         val root = basePanel("昨日涨停股 · 今日表现", showBack = false)
         val stock = currentStock()
-        val ladderSector = stock?.let { selected -> snapshot?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == selected.second } } }
-        val sectorName = stock?.let { selected -> leguSnapshot?.stocks?.firstOrNull { it.code == selected.second }?.industry } ?: ladderSector?.name
-        root.addView(TextView(service).apply {
-            text = (sectorName ?: "当前股票所属板块") + " · 仅统计昨日该板块涨停股"
-            textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(5), 0, dp(8))
-        })
-        val members = leguSnapshot?.stocks.orEmpty().filter { sectorName == null || it.industry == sectorName }
-        val avg = members.takeIf { it.isNotEmpty() }?.map { it.changePct }?.average()
-        val continued = members.count { it.changePct >= 9.5 && it.boards >= 2 }
-        val limitDown = members.count { it.changePct <= -9.5 }
-        val deepWeak = members.count { it.changePct <= -5.0 && it.changePct > -9.5 }
+        val performance = yesterdayPerformance
+        val ladderSector = stock?.let { selected ->
+            snapshot?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == selected.second } }
+        }
+        val sectorName = ladderSector?.name
+        val allRows = performance?.stocks.orEmpty()
+        val members = if (sectorName == null || showAllSellRows) allRows else allRows.filter { it.stock.industry == sectorName }
+        val validRows = members.filter { it.changePct != null }
+        val avg = validRows.takeIf { it.isNotEmpty() }?.mapNotNull { it.changePct }?.average()
+        val continued = members.count { it.limitUp }
+        val limitDown = members.count { it.limitDown }
+        val deepWeak = members.count { it.changePct != null && it.changePct <= -5.0 && !it.limitDown }
         val negative = limitDown + deepWeak
+        root.addView(TextView(service).apply {
+            text = (sectorName ?: "昨日全部涨停题材") + " · 看盘吧昨日名单"
+            textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(5), 0, dp(8))
+        })
         val summary = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             background = GradientDrawable().apply { setColor(Color.rgb(35, 47, 62)); cornerRadius = dp(8).toFloat() }
@@ -512,54 +519,79 @@ class FloatingMarketOverlay(
         }
         fun metric(label: String, value: String, color: Int) {
             val cell = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-            cell.addView(TextView(service).apply { text = value; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(color) })
+            cell.addView(TextView(service).apply {
+                text = value; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(color)
+            })
             cell.addView(TextView(service).apply { text = label; textSize = 9f; setTextColor(Color.LTGRAY) })
             summary.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        metric("昨日涨停", if (leguSnapshot == null) "—" else members.size.toString(), Color.WHITE)
-        metric("今日平均涨幅", avg?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "—", Color.rgb(255, 100, 115))
-        metric("今日继续涨停", if (leguSnapshot == null) "—" else continued.toString(), Color.rgb(255, 100, 115))
-        metric("负反馈", if (leguSnapshot == null) "—" else negative.toString(), Color.rgb(255, 130, 110))
+        metric("昨日涨停", if (performance == null) "—" else members.size.toString(), Color.WHITE)
+        metric("今日均涨", avg?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "—", Color.rgb(255, 100, 115))
+        metric("继续涨停", if (performance == null) "—" else continued.toString(), Color.rgb(255, 100, 115))
+        metric("负反馈", if (performance == null) "—" else negative.toString(), Color.rgb(255, 130, 110))
         root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-        if (leguSnapshot != null) root.addView(TextView(service).apply {
-            text = "大幅走低（≤-5%）：$deepWeak 只 · 跌停：$limitDown 只"
-            textSize = 10f; setTextColor(Color.rgb(255, 170, 150)); setPadding(dp(4), dp(2), dp(4), dp(6))
-        })
-        if (leguSnapshot == null) {
+        if (performance != null) {
             root.addView(TextView(service).apply {
-                text = if (leguLoading) "正在读取乐咕乐股昨日涨停股及今日表现……" else "乐咕乐股数据暂不可用，点击刷新重试。"
+                text = "大幅走低（≤-5%）：$deepWeak 只 · 跌停：$limitDown 只 · 行情缺失：${members.count { it.changePct == null }}只"
+                textSize = 10f; setTextColor(Color.rgb(255, 170, 150)); setPadding(dp(4), dp(2), dp(4), dp(6))
+            })
+        }
+        if (performance == null) {
+            root.addView(TextView(service).apply {
+                text = if (performanceLoading) "正在读取看盘吧昨日涨停名单及免费实时行情……" else "数据暂不可用，点击刷新重试。"
                 textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
             })
-            root.addView(Button(service).apply { text = "刷新乐咕乐股数据"; setOnClickListener { loadLeguYesterday() } })
+            root.addView(Button(service).apply {
+                text = "刷新名单和行情"
+                setOnClickListener { loadYesterdayPerformance() }
+            })
         } else if (members.isEmpty()) {
             root.addView(TextView(service).apply {
-                text = "乐咕乐股已读取，但没有匹配到该板块昨日涨停股。请检查板块分类是否一致。"
+                text = "已读取昨日涨停池，但当前题材没有匹配记录；可查看全部名单。"
                 textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
+            })
+            root.addView(Button(service).apply {
+                text = "显示全部昨日涨停股"
+                setOnClickListener {
+                    // A null current stock is not required; redraw with all rows by temporarily ignoring the filter.
+                    renderSellPanelAll()
+                }
             })
         } else {
             root.addView(TextView(service).apply {
-                text = "昨日涨停股 · 今日表现（点击股票跳转同花顺）"
-                textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
+                text = "昨日涨停股 · 今日实时涨跌幅（点击跳转同花顺）"
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
             })
-            members.sortedByDescending { it.changePct }.forEach { item ->
-                val pct = String.format(java.util.Locale.CHINA, "%+.2f%%", item.changePct)
-                addClickableStock(root, item.name, item.code, pct + " · " + item.status, showReason = false)
-            }
+            members.sortedWith(compareByDescending<YesterdayPerformanceStock> { it.changePct ?: -999.0 })
+                .forEach { item ->
+                    val pct = item.changePct?.let { String.format(java.util.Locale.CHINA, "%+.2f%%", it) } ?: "行情缺失"
+                    val status = item.status
+                    addClickableStock(root, item.stock.name, item.stock.code, pct + " · " + status, showReason = false)
+                }
         }
         root.addView(TextView(service).apply {
-            text = if (leguSnapshot == null) "数据源：乐咕乐股" else leguSnapshot!!.dateLabel + " · 数据源：乐咕乐股连板天梯"
+            text = if (performance == null) "数据源：看盘吧 + 东方财富免费批量行情"
+                else "${performance.dateLabel} · 行情更新 ${performance.updatedAt} · 看盘吧名单 / 东方财富实时行情"
             textSize = 10f; setTextColor(Color.GRAY); setPadding(0, dp(7), 0, 0)
         })
         showScrollable(root, dp(620))
         rendering = false
     }
 
-    private fun loadLeguYesterday() {
-        if (leguLoading) return
-        leguLoading = true
-        LeguYesterdayRepository.load { result ->
-            leguLoading = false
-            leguSnapshot = result
+    private var showAllSellRows = false
+
+    private fun renderSellPanelAll() {
+        showAllSellRows = true
+        renderSellPanel()
+    }
+
+    private fun loadYesterdayPerformance() {
+        if (performanceLoading) return
+        performanceLoading = true
+        YesterdayPerformanceRepository.load { result ->
+            performanceLoading = false
+            if (result != null) yesterdayPerformance = result
             if (mode == PanelMode.SELL) renderSellPanel()
         }
     }
