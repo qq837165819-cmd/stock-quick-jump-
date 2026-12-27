@@ -573,7 +573,7 @@ class FloatingMarketOverlay(
         if (mode != PanelMode.SELL || rendering) return
         removePanelView()
         rendering = true
-        val root = basePanel("昨日涨停股 · 今日表现", showBack = false)
+        val root = basePanel("板块梯队 · 今日表现", showBack = false)
         val stock = currentStock()
         val ladderSector = stock?.let { selected -> snapshot?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == selected.second } } }
         val sectorName = stock?.let { selected -> leguSnapshot?.stocks?.firstOrNull { it.code == selected.second }?.industry } ?: ladderSector?.name
@@ -608,7 +608,7 @@ class FloatingMarketOverlay(
             cell.addView(TextView(service).apply { text = label; textSize = 9f; setTextColor(Color.LTGRAY) })
             summary.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        metric("昨日涨停", if (leguSnapshot == null) "—" else members.size.toString(), Color.WHITE)
+        metric("昨日入选", if (leguSnapshot == null) "—" else members.size.toString(), Color.WHITE)
         metric("今日平均涨幅", avg?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "—", Color.rgb(255, 100, 115))
         metric("今日继续涨停", if (leguSnapshot == null) "—" else continued.toString(), Color.rgb(255, 100, 115))
         metric("负反馈", if (leguSnapshot == null) "—" else negative.toString(), Color.rgb(255, 130, 110))
@@ -630,12 +630,13 @@ class FloatingMarketOverlay(
             })
         } else {
             root.addView(TextView(service).apply {
-                text = "昨日涨停股 · 今日表现（点击股票跳转同花顺）"
+                text = "个股今日表现（点击股票跳转同花顺）"
                 textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
             })
+            val leaderCode = members.filter { it.boards >= 2 }
+                .maxWithOrNull(compareBy<LeguYesterdayStock> { it.boards }.thenBy { it.changePct })?.code
             members.sortedByDescending { it.changePct }.forEach { item ->
-                val pct = String.format(java.util.Locale.CHINA, "%+.2f%%", item.changePct)
-                addClickableStock(root, item.name, item.code, pct + " · " + item.status, showReason = false)
+                addSellPerformanceRow(root, item, item.code == leaderCode)
             }
         }
         root.addView(TextView(service).apply {
@@ -644,6 +645,60 @@ class FloatingMarketOverlay(
         })
         showScrollable(root, dp(620))
         rendering = false
+    }
+
+
+    private fun addSellPerformanceRow(root: LinearLayout, item: LeguYesterdayStock, isLeader: Boolean) {
+        val row = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(31, 43, 59))
+                cornerRadius = dp(9).toFloat()
+                setStroke(dp(1), if (isLeader || item.boards == 1) Color.rgb(135, 62, 70) else Color.rgb(48, 65, 86))
+            }
+            setOnClickListener { onQuickJump(item.code) }
+        }
+        val name = TextView(service).apply {
+            text = item.name
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (isLeader || item.boards == 1) Color.rgb(255, 105, 115) else Color.WHITE)
+            maxLines = 1
+        }
+        row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+        val tagText = when {
+            isLeader -> "龙头"
+            item.boards == 1 -> "首板"
+            item.boards >= 2 -> item.boardLabel
+            else -> item.status
+        }
+        row.addView(TextView(service).apply {
+            text = tagText
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (isLeader || item.boards == 1) Color.rgb(255, 105, 115) else Color.rgb(190, 205, 220))
+            setPadding(dp(5), dp(3), dp(5), dp(3))
+            background = GradientDrawable().apply {
+                setColor(if (isLeader || item.boards == 1) Color.rgb(69, 34, 43) else Color.rgb(43, 57, 74))
+                cornerRadius = dp(5).toFloat()
+            }
+        })
+        val pctColor = when {
+            item.changePct > 0.001 -> Color.rgb(255, 91, 108)
+            item.changePct < -0.001 -> Color.rgb(76, 205, 143)
+            else -> Color.rgb(190, 199, 210)
+        }
+        row.addView(TextView(service).apply {
+            text = String.format(java.util.Locale.CHINA, "%+.2f%%", item.changePct)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pctColor)
+            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, 0, 0)
+        })
+        root.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
     }
 
     private fun loadLeguYesterday() {
