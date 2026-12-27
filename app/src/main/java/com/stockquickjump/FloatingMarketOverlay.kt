@@ -713,14 +713,57 @@ class FloatingMarketOverlay(
         // Use weight instead of a fixed body height. The previous fixed-height
         // child could exceed the actual overlay window after display scaling,
         // leaving the body clipped or apparently empty on some devices.
-        root.addView(scroll, LinearLayout.LayoutParams(-1, -2))
+        // The scroll body fills the window; resizing the window changes only its viewport.
+        // TextViews retain their original textSize and are never scaled.
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val resizeHandle = TextView(service).apply {
+            text = "↕"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(175, 195, 218))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(45, 150, 175, 205))
+                cornerRadius = dp(7).toFloat()
+            }
+            var downY = 0f
+            var startHeight = 0
+            var startTop = 0
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downY = event.rawY
+                        startHeight = panelLayoutParams?.height ?: maxHeight
+                        startTop = panelLayoutParams?.y ?: panelY
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val lp = panelLayoutParams
+                        if (lp != null) {
+                            val screenHeight = service.resources.displayMetrics.heightPixels
+                            val minHeight = dp(180)
+                            val maxAllowed = (screenHeight - dp(16) - startTop).coerceAtLeast(minHeight)
+                            val newHeight = (startHeight + (event.rawY - downY).toInt())
+                                .coerceIn(minHeight, maxAllowed)
+                            lp.height = newHeight
+                            try { panel?.let { wm.updateViewLayout(it, lp) } } catch (_: Exception) { }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                    else -> true
+                }
+            }
+        }
+        root.addView(resizeHandle, LinearLayout.LayoutParams(-1, dp(28)).apply {
+            topMargin = dp(4)
+        })
         val screenWidth = service.resources.displayMetrics.widthPixels
         val panelWidth = minOf(dp(420), (screenWidth - dp(66)).coerceAtLeast(dp(1)))
         root.measure(
             View.MeasureSpec.makeMeasureSpec(panelWidth, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(maxHeight + dp(80), View.MeasureSpec.AT_MOST)
+            View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.EXACTLY)
         )
-        showPanel(root, root.measuredHeight.coerceAtLeast(dp(100)))
+        showPanel(root, root.measuredHeight.coerceAtLeast(dp(180)))
     }
 
     private fun showPanel(root: View, requestedHeight: Int) {
