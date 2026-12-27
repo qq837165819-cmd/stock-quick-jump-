@@ -106,7 +106,7 @@ class FloatingMarketOverlay(
             val pct = Regex("[+-]\\d+(?:\\.\\d+)?%").find(note)?.value
             val titleColor = when {
                 pct?.startsWith("+") == true -> Color.rgb(255, 82, 92)
-                pct?.startsWith("-") == true -> Color.rgb(75, 210, 135)
+                pct?.startsWith("-") == true || note.contains("跌停") -> Color.rgb(75, 210, 135)
                 highlight -> Color.rgb(255, 88, 96)
                 else -> Color.WHITE
             }
@@ -573,13 +573,17 @@ class FloatingMarketOverlay(
                 textSize = 13f; typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
             })
+            val sellLeaderCode = members.maxByOrNull { it.stock.boards }?.stock?.code
+            val sellFirstBoardCode = members.filter { it.stock.boards == 1 }
+                .minByOrNull { it.stock.sourceOrder }?.stock?.code
             members.sortedWith(compareByDescending<YesterdayPerformanceStock> { it.changePct ?: -999.0 })
                 .forEach { item ->
                     val pct = item.changePct?.let { String.format(java.util.Locale.CHINA, "%+.2f%%", it) } ?: "行情缺失"
                     val status = item.status
                     val board = boardLabel(item.stock)
                     addClickableStock(root, item.stock.name, item.stock.code, "$pct · $board · $status",
-                        showReason = false, highlight = item.stock.boards > 1)
+                        showReason = false, highlight = item.stock.code == sellLeaderCode ||
+                            item.stock.code == sellFirstBoardCode)
                 }
         }
         root.addView(TextView(service).apply {
