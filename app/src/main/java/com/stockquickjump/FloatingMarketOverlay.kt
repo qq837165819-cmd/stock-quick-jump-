@@ -333,40 +333,30 @@ class FloatingMarketOverlay(
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(6), 0, dp(4))
             })
-            market.sectors.take(10).forEach { sector ->
+            val groupedSectorNames = (market.sectors.map { it.name } + market.brokenStocks.map { it.industry })
+                .filter { it.isNotBlank() && it != "--" }.distinct()
+            groupedSectorNames.take(10).forEach { sectorName ->
+                val sealedStocks = market.sectors.firstOrNull { it.name == sectorName }?.stocks.orEmpty()
+                val brokenStocks = market.brokenStocks.filter { it.industry == sectorName }
                 root.addView(TextView(service).apply {
-                    text = "${sector.name}  涨停${sector.limitUps}只"
+                    text = "$sectorName  涨停${sealedStocks.size}只 · 炸板${brokenStocks.size}只"
                     textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.rgb(255, 211, 120))
-                    setPadding(0, dp(7), 0, dp(2))
+                    setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(7), 0, dp(2))
                 })
-                sector.stocks.take(5).forEach { stock ->
+                sealedStocks.take(5).forEach { stock ->
                     addClickableStock(root, stock.name, stock.code,
                         if (stock.boards > 1) "${stock.boards}板" else "首板", showReason = false)
                 }
-            }
-            // 炸板股按所属题材归入对应板块，不再单独列一栏。
-            market.sectors.forEach { sector ->
-                val brokenInSector = market.brokenStocks.filter { it.industry == sector.name }
-                if (brokenInSector.isNotEmpty()) {
-                    root.addView(TextView(service).apply {
-                        text = "${sector.name} · 炸板${brokenInSector.size}只"
-                        textSize = 11f; typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(Color.rgb(255, 145, 125)); setPadding(dp(8), dp(2), 0, dp(2))
-                    })
-                    brokenInSector.take(8).forEach { stock ->
-                        addClickableStock(root, stock.name, stock.code, "炸板", showReason = false)
-                    }
+                brokenStocks.take(5).forEach { stock ->
+                    addClickableStock(root, stock.name, stock.code, "炸板", showReason = false)
                 }
             }
-            val unclassifiedBroken = market.brokenStocks.filter { broken ->
-                market.sectors.none { it.name == broken.industry }
-            }
+            val unclassifiedBroken = market.brokenStocks.filter { it.industry.isBlank() || it.industry == "--" }
             if (unclassifiedBroken.isNotEmpty()) {
                 root.addView(TextView(service).apply {
-                    text = "其他题材 · 炸板${unclassifiedBroken.size}只"
-                    textSize = 11f; typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.rgb(255, 145, 125)); setPadding(dp(8), dp(2), 0, dp(2))
+                    text = "其他题材  炸板${unclassifiedBroken.size}只"
+                    textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(7), 0, dp(2))
                 })
                 unclassifiedBroken.take(8).forEach { stock ->
                     addClickableStock(root, stock.name, stock.code, "炸板", showReason = false)
@@ -481,6 +471,7 @@ class FloatingMarketOverlay(
     private fun openSellPanel() {
         closePanel()
         mode = PanelMode.SELL
+        showAllSellRows = false
         renderSellPanel()
         if (yesterdayPerformance == null && !performanceLoading) loadYesterdayPerformance()
         if (snapshot == null) loadData()
