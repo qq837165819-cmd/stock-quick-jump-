@@ -283,6 +283,7 @@ class FloatingMarketOverlay(
         rendering = true
         val root = basePanel("市场情绪 · 全市场")
         val market = sentiment
+        val kanpanba = snapshot
         val consecutiveLimitDowns = market?.limitDownStocks?.filter { it.boards >= 2 }.orEmpty()
         root.addView(TextView(service).apply {
             text = "连续跌停 · 2板及以上（${consecutiveLimitDowns.size}只）"
@@ -304,11 +305,19 @@ class FloatingMarketOverlay(
             val down = market.declining?.toString() ?: "—"
             val flat = market.unchanged?.toString() ?: "—"
             val turnover = market.totalAmountYi?.let { String.format(java.util.Locale.CHINA, "%.0f亿", it) } ?: "—"
-            val zt = market.limitUps?.toString() ?: "—"
+            val ztCount = kanpanba?.allStocks?.count { it.status == "封板" }
+            val zbCount = kanpanba?.allStocks?.count { it.status == "炸板" }
+            val firstSealed = kanpanba?.allStocks?.count { it.boards == 1 && it.status == "封板" }
+            val firstBroken = kanpanba?.allStocks?.count { it.boards == 1 && it.status == "炸板" }
+            val firstTotal = (firstSealed ?: 0) + (firstBroken ?: 0)
+            val rateValue = if (firstSealed != null && firstTotal > 0) firstSealed * 100.0 / firstTotal else null
+            val zt = ztCount?.toString() ?: market.limitUps?.toString() ?: "—"
             val dt = market.limitDowns?.toString() ?: "—"
-            val zb = market.brokenBoards?.toString() ?: "—"
-            val height = market.maxBoards?.let { "${it}板" } ?: "—"
-            val rate = market.sealRate?.let { String.format(java.util.Locale.CHINA, "%.1f%%", it) } ?: "—"
+            val zb = zbCount?.toString() ?: market.brokenBoards?.toString() ?: "—"
+            val height = kanpanba?.allStocks?.maxOfOrNull { it.boards }?.takeIf { it > 0 }?.let { "${it}板" }
+                ?: market.maxBoards?.let { "${it}板" } ?: "—"
+            val rate = rateValue?.let { String.format(java.util.Locale.CHINA, "%.1f%%", it) }
+                ?: market.sealRate?.let { String.format(java.util.Locale.CHINA, "%.1f%%", it) } ?: "—"
             "上涨 $up    下跌 $down    平盘 $flat\n成交额 $turnover\n涨停 $zt    跌停 $dt    炸板 $zb\n封板率 $rate    最高连板 $height"
         }
         root.addView(TextView(service).apply {
@@ -333,7 +342,6 @@ class FloatingMarketOverlay(
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(6), 0, dp(4))
             })
-            val kanpanba = snapshot
             if (kanpanba == null) {
                 root.addView(TextView(service).apply {
                     text = "看盘吧板块数据读取中……"
@@ -370,7 +378,7 @@ class FloatingMarketOverlay(
             }
         }
         root.addView(TextView(service).apply {
-            text = if (market == null) "数据尚未加载" else "${market.dateLabel} · 更新 ${market.updatedAt} · ${market.source}"
+            text = if (market == null) "数据尚未加载" else "${kanpanba?.dateLabel ?: market.dateLabel} · 更新 ${kanpanba?.updatedAt ?: market.updatedAt} · 看盘吧板块/涨停炸板 + 东方财富市场宽度"
             textSize = 10f; setTextColor(Color.GRAY); setPadding(0, dp(5), 0, 0)
         })
         showScrollable(root, dp(500))
