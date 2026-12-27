@@ -61,6 +61,15 @@ class FloatingMarketOverlay(
 
     private fun dp(v: Int) = (v * service.resources.displayMetrics.density).toInt()
 
+    private fun boardLabel(stock: LadderStock): String {
+        val exact = Regex("(?:\\d+天)?\\d+板").find(stock.detail)?.value
+        return exact ?: when {
+            stock.boards > 1 -> "${stock.boards}板"
+            stock.boards == 1 -> "首板"
+            else -> "板数待确认"
+        }
+    }
+
     private fun stockReason(code: String): String {
         val detail = snapshot?.allStocks?.firstOrNull { it.code == code }?.detail ?: return "涨停原因：暂无公开归因"
         val codeIndex = detail.indexOf(code)
@@ -72,7 +81,14 @@ class FloatingMarketOverlay(
         return if (reason.isBlank() || reason == detail) "涨停原因：暂无公开归因" else "涨停原因：$reason"
     }
 
-    private fun addClickableStock(root: LinearLayout, name: String, code: String, note: String = "", showReason: Boolean = true) {
+    private fun addClickableStock(
+        root: LinearLayout,
+        name: String,
+        code: String,
+        note: String = "",
+        showReason: Boolean = true,
+        highlight: Boolean = false
+    ) {
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -84,10 +100,17 @@ class FloatingMarketOverlay(
             setOnClickListener { onQuickJump(code) }
         }
         row.addView(TextView(service).apply {
-            text = if (note.isBlank()) "$name  $code" else "$name  $code  $note"
+            text = if (note.isBlank()) name else "$name  $note"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            val pct = Regex("[+-]\\d+(?:\\.\\d+)?%").find(note)?.value
+            val titleColor = when {
+                pct?.startsWith("+") == true -> Color.rgb(255, 82, 92)
+                pct?.startsWith("-") == true -> Color.rgb(75, 210, 135)
+                highlight -> Color.rgb(255, 88, 96)
+                else -> Color.WHITE
+            }
+            setTextColor(titleColor)
             maxLines = 1
         })
         if (showReason) row.addView(TextView(service).apply {
@@ -233,10 +256,13 @@ class FloatingMarketOverlay(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(22, 29, 40))
+                colors = intArrayOf(Color.rgb(39, 51, 68), Color.rgb(19, 26, 38))
+                orientation = GradientDrawable.Orientation.TL_BR
                 cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.rgb(80, 100, 125))
+                setStroke(dp(1), Color.rgb(92, 116, 145))
             }
+            elevation = dp(10).toFloat()
+            clipToOutline = true
         }
         val header = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         header.addView(TextView(service).apply {
@@ -284,22 +310,6 @@ class FloatingMarketOverlay(
         val root = basePanel("市场情绪 · 全市场")
         val market = sentiment
         val kanpanba = snapshot
-        val consecutiveLimitDowns = market?.limitDownStocks?.filter { it.boards >= 2 }.orEmpty()
-        root.addView(TextView(service).apply {
-            text = "连续跌停 · 2板及以上（${consecutiveLimitDowns.size}只）"
-            textSize = 14f; typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(3), 0, dp(4))
-        })
-        if (consecutiveLimitDowns.isEmpty()) {
-            root.addView(TextView(service).apply {
-                text = "暂无连续两个跌停及以上的股票"
-                textSize = 11f; setTextColor(Color.LTGRAY); setPadding(0, 0, 0, dp(5))
-            })
-        } else {
-            consecutiveLimitDowns.take(15).forEach { stock ->
-                addClickableStock(root, stock.name, stock.code, "${stock.boards}连跌停", showReason = false)
-            }
-        }
         val summaryText = if (market == null) "市场数据读取中……" else {
             val up = market.advancing?.toString() ?: "—"
             val down = market.declining?.toString() ?: "—"
@@ -329,56 +339,58 @@ class FloatingMarketOverlay(
             text = "数据提示：" + market.warnings.joinToString("、")
             textSize = 10f; setTextColor(Color.rgb(255, 180, 120)); setPadding(0, dp(3), 0, dp(4))
         })
-        if (market != null) {
-            val first = market.limitUpStocks.count { it.boards == 1 }
-            val second = market.limitUpStocks.count { it.boards == 2 }
-            val high = market.limitUpStocks.count { it.boards >= 3 }
+        if (kanpanba != null) {
             root.addView(TextView(service).apply {
-                text = "连板梯队：首板 $first 只 · 二板 $second 只 · 三板及以上 $high 只"
-                textSize = 12f; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(5))
-            })
-            root.addView(TextView(service).apply {
-                text = "行业涨停分布（非个股持仓信息）"
+                text = "板块梯队（龙头及首板重点标记）"
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                setPadding(0, dp(6), 0, dp(4))
+                setPadding(0, dp(7), 0, dp(4))
             })
-            if (kanpanba == null) {
+            val ungroupedDowns = market?.limitDownStocks.orEmpty()
+                .filter { it.boards >= 2 && (it.industry.isBlank() || it.industry == "--") }
+                .sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.name })
+            if (ungroupedDowns.isNotEmpty()) {
                 root.addView(TextView(service).apply {
-                    text = "看盘吧板块数据读取中……"
-                    textSize = 11f; setTextColor(Color.LTGRAY); setPadding(0, dp(6), 0, dp(6))
+                    text = "其他板块 · 连续跌停"
+                    textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(90, 215, 145)); setPadding(0, dp(5), 0, dp(2))
                 })
-            } else {
-                kanpanba.sectors.take(10).forEach { sector ->
-                    root.addView(TextView(service).apply {
-                        text = "${sector.name}  涨停${sector.sealed}只 · 炸板${sector.broken}只"
-                        textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(7), 0, dp(2))
-                    })
-                    sector.stocks.take(8).forEach { stock ->
-                        val note = when {
-                            stock.status.contains("炸板") -> "炸板"
-                            stock.boards > 1 -> "${stock.boards}板"
-                            stock.boards == 1 -> "首板"
-                            else -> stock.status
-                        }
-                        addClickableStock(root, stock.name, stock.code, note, showReason = false)
-                    }
+                ungroupedDowns.forEach { stock ->
+                    addClickableStock(root, stock.name, stock.code, "${stock.boards}连跌停")
                 }
             }
-            if (market.limitDownStocks.isNotEmpty()) {
+            kanpanba.sectors.take(10).forEach { sector ->
+                val downs = market?.limitDownStocks.orEmpty()
+                    .filter { it.boards >= 2 && it.industry == sector.name }
+                    .sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.name })
                 root.addView(TextView(service).apply {
-                    text = "跌停名单"
+                    text = "${sector.name}  涨停${sector.sealed}只 · 炸板${sector.broken}只" +
+                        if (downs.isNotEmpty()) " · 连续跌停${downs.size}只" else ""
                     textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(7), 0, dp(2))
+                    setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(7), 0, dp(2))
                 })
-                market.limitDownStocks.take(10).forEach { stock ->
-                    addClickableStock(root, stock.name, stock.code,
-                        if (stock.boards >= 2) "${stock.boards}连跌停" else "跌停", showReason = false)
+                downs.forEach { stock ->
+                    addClickableStock(root, stock.name, stock.code, "${stock.boards}连跌停")
+                }
+                val leaderCode = sector.stocks.maxByOrNull { it.boards }?.code
+                val firstBoardCode = sector.stocks.filter { it.boards == 1 }.minByOrNull { it.sourceOrder }?.code
+                sector.stocks.take(8).forEach { stock ->
+                    val note = when {
+                        stock.status.contains("炸板") -> "炸板"
+                        stock.boards > 0 -> boardLabel(stock)
+                        else -> stock.status
+                    }
+                    addClickableStock(root, stock.name, stock.code, note, showReason = false,
+                        highlight = stock.code == leaderCode || stock.code == firstBoardCode)
                 }
             }
+        } else {
+            root.addView(TextView(service).apply {
+                text = "看盘吧板块数据读取中……"
+                textSize = 11f; setTextColor(Color.LTGRAY); setPadding(0, dp(6), 0, dp(6))
+            })
         }
         root.addView(TextView(service).apply {
-            text = if (market == null) "数据尚未加载" else "${kanpanba?.dateLabel ?: market.dateLabel} · 更新 ${kanpanba?.updatedAt ?: market.updatedAt} · 看盘吧板块/涨停炸板 + 东方财富市场宽度"
+            text = if (market == null) "数据尚未加载" else "${kanpanba?.dateLabel ?: market.dateLabel} · 更新 ${kanpanba?.updatedAt ?: market.updatedAt} · 看盘吧板块 + 东方财富市场行情"
             textSize = 10f; setTextColor(Color.GRAY); setPadding(0, dp(5), 0, 0)
         })
         showScrollable(root, dp(500))
@@ -408,8 +420,10 @@ class FloatingMarketOverlay(
             })
         } else {
             root.addView(TextView(service).apply {
-                text = stock.first + "（" + stock.second + "）"
-                textSize = 17f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                val current = snapshot?.allStocks?.firstOrNull { it.code == stock.second }
+                text = if (current == null) stock.first else "${stock.first}  ${boardLabel(current)}"
+                textSize = 17f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if ((current?.boards ?: 0) > 0) Color.rgb(255, 88, 96) else Color.WHITE)
                 setPadding(0, dp(5), 0, dp(5))
             })
             val data = snapshot
@@ -446,6 +460,8 @@ class FloatingMarketOverlay(
                 compareBy<LadderStock> { if (it.status.contains("炸板")) 1 else 0 }
                     .thenByDescending { it.boards }.thenBy { it.sourceOrder }
             )
+            val leaderCode = members.maxByOrNull { it.boards }?.code
+            val firstBoardCode = members.filter { it.boards == 1 }.minByOrNull { it.sourceOrder }?.code
             if (members.isEmpty()) {
                 root.addView(TextView(service).apply {
                     text = if (data == null) "看盘吧数据读取中……" else "看盘吧暂未匹配到该股票所属板块。"
@@ -455,11 +471,11 @@ class FloatingMarketOverlay(
                 members.forEach { member ->
                     val note = when {
                         member.status.contains("炸板") || member.status.contains("冲击失败") -> "炸板"
-                        member.boards > 1 -> member.boards.toString() + "板"
-                        member.boards == 1 -> "首板"
+                        member.boards > 0 -> boardLabel(member)
                         else -> member.status
                     }
-                    addClickableStock(root, member.name, member.code, note, showReason = true)
+                    addClickableStock(root, member.name, member.code, note, showReason = true,
+                        highlight = member.code == leaderCode || member.code == firstBoardCode)
                 }
             }
             root.addView(TextView(service).apply {
@@ -561,7 +577,9 @@ class FloatingMarketOverlay(
                 .forEach { item ->
                     val pct = item.changePct?.let { String.format(java.util.Locale.CHINA, "%+.2f%%", it) } ?: "行情缺失"
                     val status = item.status
-                    addClickableStock(root, item.stock.name, item.stock.code, pct + " · " + status, showReason = false)
+                    val board = boardLabel(item.stock)
+                    addClickableStock(root, item.stock.name, item.stock.code, "$pct · $board · $status",
+                        showReason = false, highlight = item.stock.boards > 1)
                 }
         }
         root.addView(TextView(service).apply {
@@ -640,7 +658,7 @@ class FloatingMarketOverlay(
 
     private fun showScrollable(root: LinearLayout, maxHeight: Int) {
         val scroll = ScrollView(service).apply {
-            isFillViewport = true
+            isFillViewport = false
             clipToPadding = false
         }
         val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
@@ -654,8 +672,14 @@ class FloatingMarketOverlay(
         // Use weight instead of a fixed body height. The previous fixed-height
         // child could exceed the actual overlay window after display scaling,
         // leaving the body clipped or apparently empty on some devices.
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        showPanel(root, maxHeight + dp(100))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, -2))
+        val screenWidth = service.resources.displayMetrics.widthPixels
+        val panelWidth = minOf(dp(420), (screenWidth - dp(66)).coerceAtLeast(dp(1)))
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(panelWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(maxHeight + dp(100), View.MeasureSpec.AT_MOST)
+        )
+        showPanel(root, root.measuredHeight.coerceAtLeast(dp(100)))
     }
 
     private fun showPanel(root: View, requestedHeight: Int) {
