@@ -2,7 +2,7 @@ name: Build Stock Quick Jump APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, version/0.9.4-kanpan-only ]
   workflow_dispatch:
 
 permissions:
