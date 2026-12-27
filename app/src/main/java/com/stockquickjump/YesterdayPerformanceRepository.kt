@@ -43,6 +43,9 @@ object YesterdayPerformanceRepository {
     private val main = Handler(Looper.getMainLooper())
     private val codePattern = Regex("(?<!\\d)(\\d{6})(?!\\d)")
     private val boardPattern = Regex("(?:\\d+天)?(\\d+)板")
+    @Volatile private var cachedStocks: List<LadderStock> = emptyList()
+    @Volatile private var cachedDate: String = ""
+    @Volatile private var poolFetchedAt: Long = 0L
 
     fun load(callback: (YesterdayPerformanceSnapshot?) -> Unit) {
         executor.execute {
@@ -52,26 +55,31 @@ object YesterdayPerformanceRepository {
     }
 
     private fun fetch(): YesterdayPerformanceSnapshot? {
-        val landing = requestHtml("https://www.kanpanba.com/limit") ?: return null
-        val landingDoc = Jsoup.parse(landing)
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
-        val pageDate = extractDate(landingDoc.text())
-        val targetDate = if (pageDate != null && pageDate >= today) {
-            val previous = landingDoc.select("a[href]").mapNotNull { a ->
-                Regex("/limit/(20\\d{2}-\\d{2}-\\d{2})").find(a.attr("href"))?.groupValues?.get(1)
-            }.filter { it < today }.maxOrNull()
-            previous ?: pageDate
-        } else {
-            pageDate ?: today
+        var pool = cachedStocks
+        var targetDate = cachedDate
+        if (pool.isEmpty() || System.currentTimeMillis() - poolFetchedAt >= 60_000L) {
+            val landing = requestHtml("https://www.kanpanba.com/limit") ?: return null
+            val landingDoc = Jsoup.parse(landing)
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
+            val pageDate = extractDate(landingDoc.text())
+            targetDate = if (pageDate != null && pageDate >= today) {
+                val previous = landingDoc.select("a[href]").mapNotNull { a ->
+                    Regex("/limit/(20\\d{2}-\\d{2}-\\d{2})").find(a.attr("href"))?.groupValues?.get(1)
+                }.filter { it < today }.maxOrNull()
+                previous ?: pageDate
+            } else {
+                pageDate ?: today
+            }
+            val html = if (pageDate == targetDate) landing else requestHtml("https://www.kanpanba.com/limit/$targetDate")
+                ?: return null
+            pool = parseStocks(Jsoup.parse(html))
+            if (pool.isEmpty()) return null
+            cachedStocks = pool
+            cachedDate = targetDate
+            poolFetchedAt = System.currentTimeMillis()
         }
-        val html = if (pageDate == targetDate) landing else requestHtml("https://www.kanpanba.com/limit/$targetDate")
-            ?: return null
-        val doc = Jsoup.parse(html)
-        val stocks = parseStocks(doc)
-        if (stocks.isEmpty()) return null
-
-        val quotes = fetchBatchQuotes(stocks.map { it.code }.distinct())
-        val rows = stocks.map { stock ->
+        val quotes = fetchBatchQuotes(pool.map { it.code }.distinct())
+        val rows = pool.map { stock ->
             val quote = quotes[stock.code]
             val pct = quote?.first
             val threshold = limitThreshold(stock.code, stock.name)
