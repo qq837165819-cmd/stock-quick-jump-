@@ -41,6 +41,12 @@ class FloatingMarketOverlay(
     private var panelLayoutParams: WindowManager.LayoutParams? = null
     private var panelX = dp(8)
     private var panelY = -1
+    private var rememberedPanelHeight = 0
+    private var rememberedScrollY = 0
+    private var lastUserInteractionAt = 0L
+
+    private fun markPanelInteraction() { lastUserInteractionAt = System.currentTimeMillis() }
+    private fun shouldDeferPanelRedraw(): Boolean = System.currentTimeMillis() - lastUserInteractionAt < 2200L
     private var snapshot: LadderSnapshot? = null
     private var yesterdayPerformance: YesterdayPerformanceSnapshot? = null
     private var performanceLoading = false
@@ -276,6 +282,7 @@ class FloatingMarketOverlay(
             var startX = 0
             var startY = 0
             setOnTouchListener { _, event ->
+                markPanelInteraction()
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = panelX; startY = panelY; true }
                     MotionEvent.ACTION_MOVE -> {
@@ -332,7 +339,7 @@ class FloatingMarketOverlay(
     }
 
     private fun renderMarketPanel() {
-        if (mode != PanelMode.MARKET || rendering) return
+        if (mode != PanelMode.MARKET || rendering || shouldDeferPanelRedraw()) return
         removePanelView()
         rendering = true
         val root = basePanel("市场情绪 · 全市场")
@@ -443,7 +450,7 @@ class FloatingMarketOverlay(
     }
 
     private fun renderBuyPanel() {
-        if (mode != PanelMode.BUY || rendering) return
+        if (mode != PanelMode.BUY || rendering || shouldDeferPanelRedraw()) return
         removePanelView()
         rendering = true
         val root = basePanel("板块情报 · 买入", showBack = false)
@@ -534,7 +541,7 @@ class FloatingMarketOverlay(
     }
 
     private fun renderSellPanel() {
-        if (mode != PanelMode.SELL || rendering) return
+        if (mode != PanelMode.SELL || rendering || shouldDeferPanelRedraw()) return
         removePanelView()
         rendering = true
         val root = basePanel("昨日涨停股 · 今日表现", showBack = false)
@@ -701,6 +708,7 @@ class FloatingMarketOverlay(
         val scroll = ScrollView(service).apply {
             isFillViewport = false
             clipToPadding = false
+            setOnTouchListener { _, event -> markPanelInteraction(); false }
         }
         val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
         // Keep the title/header fixed; only move the body into the scrolling area.
@@ -729,6 +737,7 @@ class FloatingMarketOverlay(
             var startHeight = 0
             var startTop = 0
             setOnTouchListener { _, event ->
+                markPanelInteraction()
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downY = event.rawY
@@ -759,11 +768,16 @@ class FloatingMarketOverlay(
         })
         val screenWidth = service.resources.displayMetrics.widthPixels
         val panelWidth = minOf(dp(420), (screenWidth - dp(66)).coerceAtLeast(dp(1)))
+        val preferredHeight = rememberedPanelHeight.takeIf { it > 0 } ?: maxHeight
+        val boundedHeight = minOf(preferredHeight, (service.resources.displayMetrics.heightPixels * 0.72f).toInt())
         root.measure(
             View.MeasureSpec.makeMeasureSpec(panelWidth, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.EXACTLY)
+            View.MeasureSpec.makeMeasureSpec(boundedHeight, View.MeasureSpec.EXACTLY)
         )
         showPanel(root, root.measuredHeight.coerceAtLeast(dp(180)))
+        scroll.post {
+            scroll.scrollTo(0, rememberedScrollY.coerceAtMost((content.height - scroll.height).coerceAtLeast(0)))
+        }
     }
 
     private fun showPanel(root: View, requestedHeight: Int) {
@@ -819,7 +833,20 @@ class FloatingMarketOverlay(
     }
 
     private fun removePanelView() {
-        panel?.let { try { wm.removeView(it) } catch (_: Exception) { } }
+        panel?.let { oldPanel ->
+            panelLayoutParams?.let { lp ->
+                rememberedPanelHeight = lp.height
+                panelX = lp.x
+                panelY = lp.y
+            }
+            if (oldPanel is LinearLayout) {
+                for (i in 0 until oldPanel.childCount) {
+                    val child = oldPanel.getChildAt(i)
+                    if (child is ScrollView) { rememberedScrollY = child.scrollY; break }
+                }
+            }
+            try { wm.removeView(oldPanel) } catch (_: Exception) { }
+        }
         panel = null
         panelLayoutParams = null
     }
