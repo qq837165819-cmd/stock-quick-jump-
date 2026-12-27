@@ -6,5 +6,8 @@
   "author": "StockQuickJump",
   "license": "UNLICENSED",
   "dependencies": {},
-  "devDependencies": {}
+  "devDependencies": {
+    "@ohos/hvigor": "6.0.0",
+    "@ohos/hvigor-ohos-plugin": "6.0.0"
+  }
 }
