@@ -450,7 +450,7 @@ class FloatingMarketOverlay(
                 summary.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
             }
             addMetric("板块涨停", if (matched == null) "—" else matched.sealed.toString(), Color.rgb(255, 100, 115))
-            addMetric("板块炸板", if (matched == null) "—" else matched.broken.toString(), Color.rgb(255, 130, 110))
+            addMetric("板块炸板", if (matched == null) "—" else matched.broken.toString(), Color.rgb(75, 210, 135))
             root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             root.addView(TextView(service).apply {
                 text = "板块全部股票（前排优先 · 点击跳转同花顺）"
@@ -538,9 +538,10 @@ class FloatingMarketOverlay(
             summary.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
         }
         metric("昨日涨停", if (performance == null) "—" else members.size.toString(), Color.WHITE)
-        metric("今日均涨", avg?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "—", Color.rgb(255, 100, 115))
+        metric("今日均涨", avg?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "—",
+            if (avg == null || avg >= 0.0) Color.rgb(255, 82, 92) else Color.rgb(75, 210, 135))
         metric("继续涨停", if (performance == null) "—" else continued.toString(), Color.rgb(255, 100, 115))
-        metric("负反馈", if (performance == null) "—" else negative.toString(), Color.rgb(255, 130, 110))
+        metric("负反馈", if (performance == null) "—" else negative.toString(), Color.rgb(75, 210, 135))
         root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         if (performance != null) {
             root.addView(TextView(service).apply {
@@ -683,7 +684,7 @@ class FloatingMarketOverlay(
         val panelWidth = minOf(dp(420), (screenWidth - dp(66)).coerceAtLeast(dp(1)))
         root.measure(
             View.MeasureSpec.makeMeasureSpec(panelWidth, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(maxHeight + dp(100), View.MeasureSpec.AT_MOST)
+            View.MeasureSpec.makeMeasureSpec(maxHeight + dp(80), View.MeasureSpec.AT_MOST)
         )
         showPanel(root, root.measuredHeight.coerceAtLeast(dp(100)))
     }
@@ -693,7 +694,7 @@ class FloatingMarketOverlay(
         val screenHeight = service.resources.displayMetrics.heightPixels
         // Keep a permanent clear strip on the right for the floating controls.
         val panelWidth = minOf(dp(420), (screenWidth - dp(66)).coerceAtLeast(dp(1)))
-        val panelHeight = minOf(requestedHeight, (screenHeight * 0.78f).toInt())
+        val panelHeight = minOf(requestedHeight, (screenHeight * 0.72f).toInt())
         val panelY = ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
         val params = WindowManager.LayoutParams(
             panelWidth,
