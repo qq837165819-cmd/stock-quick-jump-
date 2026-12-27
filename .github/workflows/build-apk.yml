@@ -1,3 +1,4 @@
+# Rebuild after Kotlin parser fix
 name: Build Stock Quick Jump APK
 
 on:
