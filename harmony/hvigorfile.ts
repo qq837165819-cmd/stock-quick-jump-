@@ -1,2 +1,6 @@
-// HarmonyOS native build entry. Open this directory with a compatible DevEco Studio.
-export { }
+import { appTasks } from '@ohos/hvigor-ohos-plugin';
+
+export default {
+  system: appTasks,
+  plugins: []
+};
