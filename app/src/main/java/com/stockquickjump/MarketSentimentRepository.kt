@@ -174,7 +174,7 @@ object MarketSentimentRepository {
     private fun fetchBreadth(): Quad? {
         val now = System.currentTimeMillis()
         breadthCache?.let { cached ->
-            if (now - breadthCacheAt < 60_000L) return cached
+            if (now - breadthCacheAt < 10_000L) return cached
         }
 
         // Eastmoney's clist endpoint is capped at 100 rows per page.
