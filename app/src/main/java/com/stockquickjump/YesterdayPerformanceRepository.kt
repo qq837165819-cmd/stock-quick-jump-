@@ -1,0 +1,204 @@
+package com.stockquickjump
+
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import org.jsoup.Jsoup
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+data class YesterdayPerformanceStock(
+    val stock: LadderStock,
+    val changePct: Double?,
+    val lastPrice: Double?,
+    val limitUp: Boolean,
+    val limitDown: Boolean
+) {
+    val status: String get() = when {
+        limitUp -> "今日继续涨停"
+        limitDown -> "今日跌停"
+        changePct != null && changePct <= -5.0 -> "大幅走低"
+        changePct != null && changePct >= 5.0 -> "明显走强"
+        changePct != null -> "正常波动"
+        else -> "行情暂缺"
+    }
+}
+
+data class YesterdayPerformanceSnapshot(
+    val dateLabel: String,
+    val updatedAt: String,
+    val stocks: List<YesterdayPerformanceStock>,
+    val source: String = "看盘吧昨日涨停名单 + 东方财富免费实时行情"
+)
+
+object YesterdayPerformanceRepository {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val codePattern = Regex("(?<!\\d)(\\d{6})(?!\\d)")
+    private val boardPattern = Regex("(?:\\d+天)?(\\d+)板")
+
+    fun load(callback: (YesterdayPerformanceSnapshot?) -> Unit) {
+        executor.execute {
+            val result = runCatching { fetch() }.getOrNull()
+            main.post { callback(result) }
+        }
+    }
+
+    private fun fetch(): YesterdayPerformanceSnapshot? {
+        val landing = requestHtml("https://www.kanpanba.com/limit") ?: return null
+        val landingDoc = Jsoup.parse(landing)
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
+        val pageDate = extractDate(landingDoc.text())
+        val targetDate = if (pageDate != null && pageDate >= today) {
+            val previous = landingDoc.select("a[href]").mapNotNull { a ->
+                Regex("/limit/(20\\d{2}-\\d{2}-\\d{2})").find(a.attr("href"))?.groupValues?.get(1)
+            }.filter { it < today }.maxOrNull()
+            previous ?: pageDate
+        } else {
+            pageDate ?: today
+        }
+        val html = if (pageDate == targetDate) landing else requestHtml("https://www.kanpanba.com/limit/$targetDate")
+            ?: return null
+        val doc = Jsoup.parse(html)
+        val stocks = parseStocks(doc)
+        if (stocks.isEmpty()) return null
+
+        val quotes = fetchBatchQuotes(stocks.map { it.code }.distinct())
+        val rows = stocks.map { stock ->
+            val quote = quotes[stock.code]
+            val pct = quote?.first
+            val threshold = limitThreshold(stock.code, stock.name)
+            YesterdayPerformanceStock(
+                stock = stock,
+                changePct = pct,
+                lastPrice = quote?.second,
+                limitUp = pct != null && pct >= threshold,
+                limitDown = pct != null && pct <= -threshold
+            )
+        }
+        return YesterdayPerformanceSnapshot(
+            dateLabel = targetDate,
+            updatedAt = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date()),
+            stocks = rows
+        )
+    }
+
+    private fun parseStocks(doc: org.jsoup.nodes.Document): List<LadderStock> {
+        val result = linkedMapOf<String, LadderStock>()
+        var sector = "其他"
+        var order = 0
+        for (element in doc.select("h1,h2,h3,h4,tr")) {
+            if (element.tagName() != "tr") {
+                val heading = element.text().trim()
+                if (heading.isNotBlank() && heading.length <= 28 &&
+                    !heading.contains("涨停板复盘") && !heading.contains("往日涨停")) sector = heading
+                continue
+            }
+            val line = element.text().replace(Regex("\\s+"), " ").trim()
+            val code = codePattern.find(line)?.groupValues?.getOrNull(1) ?: continue
+            if (result.containsKey(code)) continue
+            val name = element.selectFirst("a")?.text()?.trim()?.takeIf { it.isNotBlank() }
+                ?: line.substringBefore(code).trim().takeIf { it.isNotBlank() } ?: continue
+            val boards = boardPattern.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: if (line.contains("首板")) 1 else 0
+            val status = when {
+                line.contains("炸板") || line.contains("冲击失败") -> "炸板"
+                line.contains("封板") -> "封板"
+                else -> "观察"
+            }
+            result[code] = LadderStock(name, code, sector, boards, status, null, line, order++)
+        }
+        return result.values.toList()
+    }
+
+    private fun fetchBatchQuotes(codes: List<String>): Map<String, Pair<Double, Double?>> {
+        val result = mutableMapOf<String, Pair<Double, Double?>>()
+        for (chunk in codes.chunked(80)) {
+            val secids = chunk.joinToString(",") { code ->
+                val market = if (code.startsWith("6") || code.startsWith("9")) "1" else "0"
+                "$market.$code"
+            }
+            val fields = "f2,f3,f12,f14"
+            val url = "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=$fields&secids=" +
+                URLEncoder.encode(secids, "UTF-8").replace("%2C", ",") +
+                "&_=" + System.currentTimeMillis()
+            val root = requestJson(url) ?: continue
+            val data = root.optJSONObject("data") ?: continue
+            val diff = data.opt("diff")
+            val items = when (diff) {
+                is JSONArray -> (0 until diff.length()).mapNotNull { diff.optJSONObject(it) }
+                is JSONObject -> {
+                    val list = mutableListOf<JSONObject>()
+                    val keys = diff.keys()
+                    while (keys.hasNext()) list.add(diff.optJSONObject(keys.next()) ?: continue)
+                    list
+                }
+                else -> emptyList()
+            }
+            for (item in items) {
+                val code = item.optString("f12", "")
+                val pct = item.optDouble("f3", Double.NaN)
+                val price = item.optDouble("f2", Double.NaN)
+                if (code.isNotBlank() && !pct.isNaN()) {
+                    result[code] = pct to price.takeIf { !it.isNaN() && it > 0.0 }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun limitThreshold(code: String, name: String): Double {
+        if (name.contains("ST", ignoreCase = true)) return 4.8
+        return when {
+            code.startsWith("300") || code.startsWith("301") ||
+                code.startsWith("688") || code.startsWith("689") -> 19.8
+            code.startsWith("4") || code.startsWith("8") || code.startsWith("92") -> 29.8
+            else -> 9.8
+        }
+    }
+
+    private fun extractDate(text: String): String? {
+        val cn = Regex("(20\\d{2})年(\\d{1,2})月(\\d{1,2})日").find(text)
+        if (cn != null) return "%04d-%02d-%02d".format(
+            Locale.CHINA, cn.groupValues[1].toInt(), cn.groupValues[2].toInt(), cn.groupValues[3].toInt()
+        )
+        return Regex("20\\d{2}-\\d{2}-\\d{2}").find(text)?.value
+    }
+
+    private fun requestHtml(address: String): String? {
+        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10000
+            readTimeout = 15000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
+            setRequestProperty("Referer", "https://www.kanpanba.com/")
+        }
+        return try {
+            if (connection.responseCode !in 200..299) null
+            else connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally { connection.disconnect() }
+    }
+
+    private fun requestJson(address: String): JSONObject? {
+        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 7000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            setRequestProperty("Referer", "https://quote.eastmoney.com/")
+            setRequestProperty("Accept", "application/json,text/plain,*/*")
+        }
+        return try {
+            if (connection.responseCode !in 200..299) return null
+            JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+        } finally { connection.disconnect() }
+    }
+}
