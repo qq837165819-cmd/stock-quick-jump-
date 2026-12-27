@@ -345,8 +345,10 @@ class FloatingMarketOverlay(
                 textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                 setPadding(0, dp(7), 0, dp(4))
             })
+            val visibleSectors = kanpanba.sectors.take(10)
+            val visibleSectorNames = visibleSectors.map { it.name }.toSet()
             val ungroupedDowns = market?.limitDownStocks.orEmpty()
-                .filter { it.boards >= 2 && (it.industry.isBlank() || it.industry == "--") }
+                .filter { it.boards >= 2 && it.industry !in visibleSectorNames }
                 .sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.name })
             if (ungroupedDowns.isNotEmpty()) {
                 root.addView(TextView(service).apply {
@@ -358,7 +360,7 @@ class FloatingMarketOverlay(
                     addClickableStock(root, stock.name, stock.code, "${stock.boards}连跌停")
                 }
             }
-            kanpanba.sectors.take(10).forEach { sector ->
+            visibleSectors.forEach { sector ->
                 val downs = market?.limitDownStocks.orEmpty()
                     .filter { it.boards >= 2 && it.industry == sector.name }
                     .sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.name })
