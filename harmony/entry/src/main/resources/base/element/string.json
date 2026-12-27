@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "股票快跳"
+    },
+    {
+      "name": "module_desc",
+      "value": "股票快跳 HarmonyOS 原生适配版"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "股票快跳主界面"
+    }
+  ]
+}
