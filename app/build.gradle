@@ -11,7 +11,8 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
     defaultConfig {
-        applicationId 'com.stockquickjump'
+        applicationId 'com.stockquickjump.dev'
+        versionNameSuffix '-dev'
         minSdk 23
         targetSdk 35
         versionCode 16
