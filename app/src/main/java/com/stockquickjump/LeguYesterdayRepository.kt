@@ -14,7 +14,9 @@ object LeguYesterdayRepository {
     private val executor = Executors.newSingleThreadExecutor()
     private val codePattern = Regex("(?<!\\d)(\\d{6})(?!\\d)")
     private val pctPattern = Regex("([+-]?\\d+(?:\\.\\d+)?)%")
-    private val boardPattern = Regex("(\\d+)板")\n    private val dayBoardPattern = Regex("(\\d+)天(\\d+)板")\n    private val consecutivePattern = Regex("(\\d+)连板")
+    private val boardPattern = Regex("(\\d+)板")
+    private val dayBoardPattern = Regex("(\\d+)天(\\d+)板")
+    private val consecutivePattern = Regex("(\\d+)连板")
     fun load(callback: (LeguYesterdaySnapshot?) -> Unit) {
         executor.execute {
             val result = runCatching { fetch() }.getOrNull()
