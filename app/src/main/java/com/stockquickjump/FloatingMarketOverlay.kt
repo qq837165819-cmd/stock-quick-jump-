@@ -53,7 +53,8 @@ class FloatingMarketOverlay(
         override fun run() {
             if (mode !in listOf(PanelMode.MARKET, PanelMode.BUY, PanelMode.SELL)) return
             loadMarketSentiment()
-            refreshHandler.postDelayed(this, 30_000L)
+            loadData()
+            refreshHandler.postDelayed(this, 10_000L)
         }
     }
 
@@ -272,7 +273,7 @@ class FloatingMarketOverlay(
         if (sentiment == null) loadMarketSentiment()
         if (snapshot == null) loadData()
         refreshHandler.removeCallbacks(periodicRefresh)
-        refreshHandler.postDelayed(periodicRefresh, 30_000L)
+        refreshHandler.postDelayed(periodicRefresh, 10_000L)
     }
 
     private fun renderMarketPanel() {
@@ -343,13 +344,30 @@ class FloatingMarketOverlay(
                         if (stock.boards > 1) "${stock.boards}板" else "首板", showReason = false)
                 }
             }
-            if (market.brokenStocks.isNotEmpty()) {
+            // 炸板股按所属题材归入对应板块，不再单独列一栏。
+            market.sectors.forEach { sector ->
+                val brokenInSector = market.brokenStocks.filter { it.industry == sector.name }
+                if (brokenInSector.isNotEmpty()) {
+                    root.addView(TextView(service).apply {
+                        text = "${sector.name} · 炸板${brokenInSector.size}只"
+                        textSize = 11f; typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(Color.rgb(255, 145, 125)); setPadding(dp(8), dp(2), 0, dp(2))
+                    })
+                    brokenInSector.take(8).forEach { stock ->
+                        addClickableStock(root, stock.name, stock.code, "炸板", showReason = false)
+                    }
+                }
+            }
+            val unclassifiedBroken = market.brokenStocks.filter { broken ->
+                market.sectors.none { it.name == broken.industry }
+            }
+            if (unclassifiedBroken.isNotEmpty()) {
                 root.addView(TextView(service).apply {
-                    text = "炸板观察"
-                    textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.rgb(255, 130, 110)); setPadding(0, dp(7), 0, dp(2))
+                    text = "其他题材 · 炸板${unclassifiedBroken.size}只"
+                    textSize = 11f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(255, 145, 125)); setPadding(dp(8), dp(2), 0, dp(2))
                 })
-                market.brokenStocks.take(12).forEach { stock ->
+                unclassifiedBroken.take(8).forEach { stock ->
                     addClickableStock(root, stock.name, stock.code, "炸板", showReason = false)
                 }
             }
@@ -380,7 +398,7 @@ class FloatingMarketOverlay(
         if (snapshot == null) loadData()
         if (sentiment == null) loadMarketSentiment()
         refreshHandler.removeCallbacks(periodicRefresh)
-        refreshHandler.postDelayed(periodicRefresh, 30_000L)
+        refreshHandler.postDelayed(periodicRefresh, 10_000L)
     }
 
     private fun renderBuyPanel() {
@@ -422,15 +440,17 @@ class FloatingMarketOverlay(
                 summary.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
             }
             addMetric("板块涨停", if (matched == null) "—" else matched.sealed.toString(), Color.rgb(255, 100, 115))
-            addMetric("板块炸板", if (matched == null) "—" else matched.broken.toString(), Color.rgb(80, 205, 150))
+            addMetric("板块炸板", if (matched == null) "—" else matched.broken.toString(), Color.rgb(255, 130, 110))
             root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             root.addView(TextView(service).apply {
                 text = "板块全部股票（前排优先 · 点击跳转同花顺）"
                 textSize = 13f; typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
             })
-            val members = matched?.stocks.orEmpty().sortedWith(
-                compareByDescending<LadderStock> { it.boards }.thenBy { it.sourceOrder }
+            // 同一题材内封板与炸板统一展示。
+            val members = matched?.stocks.orEmpty().distinctBy { it.code }.sortedWith(
+                compareBy<LadderStock> { if (it.status.contains("炸板")) 1 else 0 }
+                    .thenByDescending { it.boards }.thenBy { it.sourceOrder }
             )
             if (members.isEmpty()) {
                 root.addView(TextView(service).apply {
@@ -464,7 +484,7 @@ class FloatingMarketOverlay(
         if (leguSnapshot == null && !leguLoading) loadLeguYesterday()
         if (snapshot == null) loadData()
         refreshHandler.removeCallbacks(periodicRefresh)
-        refreshHandler.postDelayed(periodicRefresh, 30_000L)
+        refreshHandler.postDelayed(periodicRefresh, 10_000L)
     }
 
     private fun renderSellPanel() {
