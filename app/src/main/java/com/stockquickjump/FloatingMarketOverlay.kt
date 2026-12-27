@@ -38,6 +38,9 @@ class FloatingMarketOverlay(
     }
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var panel: View? = null
+    private var panelLayoutParams: WindowManager.LayoutParams? = null
+    private var panelX = dp(8)
+    private var panelY = -1
     private var snapshot: LadderSnapshot? = null
     private var yesterdayPerformance: YesterdayPerformanceSnapshot? = null
     private var performanceLoading = false
@@ -54,7 +57,7 @@ class FloatingMarketOverlay(
             if (mode !in listOf(PanelMode.MARKET, PanelMode.BUY, PanelMode.SELL)) return
             loadMarketSentiment()
             loadData()
-            if (mode == PanelMode.SELL) loadYesterdayPerformance()
+            if (mode == PanelMode.SELL || mode == PanelMode.MARKET) loadYesterdayPerformance()
             refreshHandler.postDelayed(this, 10_000L)
         }
     }
@@ -265,9 +268,33 @@ class FloatingMarketOverlay(
             clipToOutline = true
         }
         val header = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(TextView(service).apply {
+        val dragTitle = TextView(service).apply {
             text = title; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-        }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            gravity = Gravity.CENTER_VERTICAL
+            var downX = 0f
+            var downY = 0f
+            var startX = 0
+            var startY = 0
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = panelX; startY = panelY; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downX).toInt()
+                        val dy = (event.rawY - downY).toInt()
+                        val lp = panelLayoutParams
+                        val maxX = (service.resources.displayMetrics.widthPixels - (lp?.width ?: dp(300))).coerceAtLeast(0)
+                        val maxY = (service.resources.displayMetrics.heightPixels - (lp?.height ?: dp(180))).coerceAtLeast(0)
+                        panelX = (startX + dx).coerceIn(0, maxX)
+                        panelY = (startY + dy).coerceIn(0, maxY)
+                        if (lp != null) { lp.x = panelX; lp.y = panelY; panel?.let { v -> try { wm.updateViewLayout(v, lp) } catch (_: Exception) { } } }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                    else -> true
+                }
+            }
+        }
+        header.addView(dragTitle, LinearLayout.LayoutParams(0, dp(40), 1f))
         if (showBack) header.addView(Button(service).apply { text = "返回"; setOnClickListener { openMenu() } })
         header.addView(Button(service).apply { text = "关闭"; setOnClickListener { closePanel() } })
         root.addView(header)
@@ -299,6 +326,7 @@ class FloatingMarketOverlay(
         renderMarketPanel()
         if (sentiment == null) loadMarketSentiment()
         if (snapshot == null) loadData()
+        loadYesterdayPerformance()
         refreshHandler.removeCallbacks(periodicRefresh)
         refreshHandler.postDelayed(periodicRefresh, 10_000L)
     }
@@ -315,6 +343,11 @@ class FloatingMarketOverlay(
             val down = market.declining?.toString() ?: "—"
             val flat = market.unchanged?.toString() ?: "—"
             val turnover = market.totalAmountYi?.let { String.format(java.util.Locale.CHINA, "%.0f亿", it) } ?: "—"
+            val averagePrice = market.averagePrice?.let { String.format(java.util.Locale.CHINA, "%.2f元", it) } ?: "—"
+            val firstBoardPremium = yesterdayPerformance?.stocks
+                ?.filter { it.stock.boards == 1 && it.changePct != null }
+                ?.mapNotNull { it.changePct }?.takeIf { it.isNotEmpty() }?.average()
+                ?.let { String.format(java.util.Locale.CHINA, "%+.2f%%", it) } ?: "—"
             val ztCount = kanpanba?.allStocks?.count { it.status == "封板" }
             val zbCount = kanpanba?.allStocks?.count { it.status == "炸板" }
             val firstSealed = kanpanba?.allStocks?.count { it.boards == 1 && it.status == "封板" }
@@ -328,7 +361,7 @@ class FloatingMarketOverlay(
                 ?: market.maxBoards?.let { "${it}板" } ?: "—"
             val rate = rateValue?.let { String.format(java.util.Locale.CHINA, "%.1f%%", it) }
                 ?: market.sealRate?.let { String.format(java.util.Locale.CHINA, "%.1f%%", it) } ?: "—"
-            "上涨 $up    下跌 $down    平盘 $flat\n成交额 $turnover\n涨停 $zt    跌停 $dt    炸板 $zb\n封板率 $rate    最高连板 $height"
+            "上涨 $up    下跌 $down    平盘 $flat\n成交额 $turnover    平均股价 $averagePrice\n涨停 $zt    跌停 $dt    炸板 $zb\n封板率 $rate    最高连板 $height\n昨日首板溢价 $firstBoardPremium"
         }
         root.addView(TextView(service).apply {
             text = summaryText; textSize = 13f; setTextColor(Color.rgb(225, 232, 240))
@@ -702,7 +735,15 @@ class FloatingMarketOverlay(
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.LEFT; x = dp(8); y = panelY }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = panelX.coerceIn(0, (screenWidth - panelWidth).coerceAtLeast(0))
+            y = if (panelY < 0) ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
+                else panelY.coerceIn(0, (screenHeight - panelHeight).coerceAtLeast(0))
+        }
+        panelX = params.x
+        panelY = params.y
+        panelLayoutParams = params
         try {
             wm.addView(root, params)
             panel = root
@@ -736,6 +777,7 @@ class FloatingMarketOverlay(
     private fun removePanelView() {
         panel?.let { try { wm.removeView(it) } catch (_: Exception) { } }
         panel = null
+        panelLayoutParams = null
     }
 
     private fun closePanel() {
