@@ -633,10 +633,12 @@ class FloatingMarketOverlay(
                 text = "个股今日表现（点击股票跳转同花顺）"
                 textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
             })
+            val sortedMembers = members.sortedByDescending { it.changePct }
             val leaderCode = members.filter { it.boards >= 2 }
                 .maxWithOrNull(compareBy<LeguYesterdayStock> { it.boards }.thenBy { it.changePct })?.code
-            members.sortedByDescending { it.changePct }.forEach { item ->
-                addSellPerformanceRow(root, item, item.code == leaderCode)
+            val firstBoardCode = sortedMembers.firstOrNull { it.boards == 1 }?.code
+            sortedMembers.forEach { item ->
+                addSellPerformanceRow(root, item, item.code == leaderCode, item.code == firstBoardCode)
             }
         }
         root.addView(TextView(service).apply {
@@ -648,7 +650,7 @@ class FloatingMarketOverlay(
     }
 
 
-    private fun addSellPerformanceRow(root: LinearLayout, item: LeguYesterdayStock, isLeader: Boolean) {
+    private fun addSellPerformanceRow(root: LinearLayout, item: LeguYesterdayStock, isLeader: Boolean, isFirstBoard: Boolean) {
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -656,7 +658,7 @@ class FloatingMarketOverlay(
             background = GradientDrawable().apply {
                 setColor(Color.rgb(31, 43, 59))
                 cornerRadius = dp(9).toFloat()
-                setStroke(dp(1), if (isLeader || item.boards == 1) Color.rgb(135, 62, 70) else Color.rgb(48, 65, 86))
+                setStroke(dp(1), if (isLeader || isFirstBoard) Color.rgb(135, 62, 70) else Color.rgb(48, 65, 86))
             }
             setOnClickListener { onQuickJump(item.code) }
         }
@@ -664,7 +666,7 @@ class FloatingMarketOverlay(
             text = item.name
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (isLeader || item.boards == 1) Color.rgb(255, 105, 115) else Color.WHITE)
+            setTextColor(if (isLeader || isFirstBoard) Color.rgb(255, 105, 115) else Color.WHITE)
             maxLines = 1
         }
         row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
@@ -678,10 +680,10 @@ class FloatingMarketOverlay(
             text = tagText
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (isLeader || item.boards == 1) Color.rgb(255, 105, 115) else Color.rgb(190, 205, 220))
+            setTextColor(if (isLeader || isFirstBoard) Color.rgb(255, 105, 115) else Color.rgb(190, 205, 220))
             setPadding(dp(5), dp(3), dp(5), dp(3))
             background = GradientDrawable().apply {
-                setColor(if (isLeader || item.boards == 1) Color.rgb(69, 34, 43) else Color.rgb(43, 57, 74))
+                setColor(if (isLeader || isFirstBoard) Color.rgb(69, 34, 43) else Color.rgb(43, 57, 74))
                 cornerRadius = dp(5).toFloat()
             }
         })
