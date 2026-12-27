@@ -27,7 +27,8 @@ data class MarketPoolStock(
 data class MarketSector(
     val name: String,
     val limitUps: Int,
-    val stocks: List<MarketPoolStock>
+    val stocks: List<MarketPoolStock>,
+    val continuousLimitDowns: List<MarketPoolStock> = emptyList()
 )
 
 data class MarketSentimentSnapshot(
@@ -105,10 +106,19 @@ object MarketSentimentRepository {
             sealedCount * 100.0 / (sealedCount + brokenCount)
         } else null
         val maxBoards = zt.maxOfOrNull { it.boards }?.takeIf { it > 0 }
-        val sectors = zt.filter { it.industry.isNotBlank() && it.industry != "--" }
-            .groupBy { it.industry }
-            .map { (name, stocks) -> MarketSector(name, stocks.size, stocks.sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.firstSeal })) }
-            .sortedWith(compareByDescending<MarketSector> { it.limitUps }.thenByDescending { it.stocks.maxOfOrNull { s -> s.boards } ?: 0 })
+        val sectorNames = (zt + dt.filter { it.boards >= 2 })
+            .map { it.industry.trim() }
+            .filter { it.isNotBlank() && it != "--" }
+            .distinct()
+        val sectors = sectorNames.map { name ->
+            val stocks = zt.filter { it.industry == name }
+                .sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.firstSeal })
+            val continuousDowns = dt.filter { it.industry == name && it.boards >= 2 }
+                .sortedWith(compareByDescending<MarketPoolStock> { it.boards }.thenBy { it.name })
+            MarketSector(name, stocks.size, stocks, continuousDowns)
+        }.sortedWith(compareByDescending<MarketSector> { it.limitUps }
+            .thenByDescending { it.continuousLimitDowns.size }
+            .thenByDescending { it.stocks.maxOfOrNull { s -> s.boards } ?: 0 })
 
         return MarketSentimentSnapshot(
             dateLabel = "${date.substring(0,4)}-${date.substring(4,6)}-${date.substring(6,8)}",
@@ -202,7 +212,8 @@ object MarketSentimentRepository {
         var page = 1
         var total = Int.MAX_VALUE
         while (result.size < total && page <= 70) {
-            val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$fs&fields=f12,f14,f3,f6"
+            val encodedFs = java.net.URLEncoder.encode(fs, "UTF-8")
+            val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$encodedFs&fields=f12,f14,f3,f6"
             val root = requestJson(url) ?: return null
             val data = root.optJSONObject("data") ?: return null
             total = data.optInt("total", result.size)
