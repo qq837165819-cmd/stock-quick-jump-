@@ -786,7 +786,7 @@ class FloatingMarketOverlay(
         // Keep a permanent clear strip on the right for the floating controls.
         val panelWidth = minOf(dp(420), (screenWidth - dp(66)).coerceAtLeast(dp(1)))
         val panelHeight = minOf(requestedHeight, (screenHeight * 0.72f).toInt())
-        val panelY = ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
+        val defaultPanelY = ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
         val params = WindowManager.LayoutParams(
             panelWidth,
             panelHeight,
@@ -796,8 +796,8 @@ class FloatingMarketOverlay(
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
             x = panelX.coerceIn(0, (screenWidth - panelWidth).coerceAtLeast(0))
-            y = if (panelY < 0) ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
-                else panelY.coerceIn(0, (screenHeight - panelHeight).coerceAtLeast(0))
+            y = if (this@FloatingMarketOverlay.panelY < 0) defaultPanelY
+                else this@FloatingMarketOverlay.panelY.coerceIn(0, (screenHeight - panelHeight).coerceAtLeast(0))
         }
         this.panelX = params.x
         this.panelY = params.y
