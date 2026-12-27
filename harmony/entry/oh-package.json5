@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "股票快跳 HarmonyOS 原生入口模块",
+  "main": "",
+  "author": "StockQuickJump",
+  "license": "UNLICENSED",
+  "dependencies": {}
+}
