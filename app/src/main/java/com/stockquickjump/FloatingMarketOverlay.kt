@@ -785,8 +785,8 @@ class FloatingMarketOverlay(
             y = if (panelY < 0) ((screenHeight - panelHeight) / 2).coerceAtLeast(dp(8))
                 else panelY.coerceIn(0, (screenHeight - panelHeight).coerceAtLeast(0))
         }
-        panelX = params.x
-        panelY = params.y
+        this.panelX = params.x
+        this.panelY = params.y
         panelLayoutParams = params
         try {
             wm.addView(root, params)
