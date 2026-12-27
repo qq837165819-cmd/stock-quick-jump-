@@ -39,6 +39,7 @@ data class MarketSentimentSnapshot(
     val declining: Int?,
     val unchanged: Int?,
     val totalAmountYi: Double?,
+    val averagePrice: Double?,
     val limitUps: Int?,
     val limitDowns: Int?,
     val brokenBoards: Int?,
@@ -128,6 +129,7 @@ object MarketSentimentRepository {
             declining = breadth?.second,
             unchanged = breadth?.third,
             totalAmountYi = breadth?.fourth,
+            averagePrice = breadth?.fifth,
             limitUps = sealedCount,
             limitDowns = dtResult?.size,
             brokenBoards = brokenCount,
@@ -185,12 +187,16 @@ object MarketSentimentRepository {
         var down = 0
         var flat = 0
         var amount = 0.0
+        var priceSum = 0.0
+        var priceCount = 0
         for (item in rows) {
             val pct = item.optDouble("f3", 0.0)
             val name = item.optString("f14", "")
             val code = item.optString("f12", "")
             // Common convention: breadth excludes ST; turnover includes ST but excludes Beijing.
             if (!name.contains("ST", ignoreCase = true)) {
+                val lastPrice = item.optDouble("f2", Double.NaN)
+                if (!lastPrice.isNaN() && lastPrice > 0.0) { priceSum += lastPrice; priceCount++ }
                 when {
                     pct > 0.0001 -> up++
                     pct < -0.0001 -> down++
@@ -201,7 +207,7 @@ object MarketSentimentRepository {
                 code.startsWith("92") || code.startsWith("83") || code.startsWith("87")
             if (!isBeijing) amount += item.optDouble("f6", 0.0)
         }
-        return Quad(up, down, flat, amount / 100000000.0).also {
+        return Quad(up, down, flat, amount / 100000000.0, if (priceCount > 0) priceSum / priceCount else null).also {
             breadthCache = it
             breadthCacheAt = now
         }
@@ -213,7 +219,7 @@ object MarketSentimentRepository {
         var total = Int.MAX_VALUE
         while (result.size < total && page <= 70) {
             val encodedFs = java.net.URLEncoder.encode(fs, "UTF-8")
-            val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$encodedFs&fields=f12,f14,f3,f6"
+            val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$encodedFs&fields=f12,f14,f2,f3,f6"
             val root = requestJson(url) ?: return null
             val data = root.optJSONObject("data") ?: return null
             total = data.optInt("total", result.size)
@@ -235,7 +241,7 @@ object MarketSentimentRepository {
         return result.takeIf { it.isNotEmpty() }
     }
 
-    private data class Quad(val first: Int, val second: Int, val third: Int, val fourth: Double)
+    private data class Quad(val first: Int, val second: Int, val third: Int, val fourth: Double, val fifth: Double?)
 
     private fun requestJson(address: String): JSONObject? {
         val connection = (URL(address).openConnection() as HttpURLConnection).apply {
