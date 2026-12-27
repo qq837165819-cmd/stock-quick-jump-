@@ -1,4 +1,5 @@
 import { MarketDataService, MarketSnapshot, SectorSummary } from '../data/MarketDataService';
+import { StockDirectoryService, StockMatch } from '../data/StockDirectoryService';
 
 @Entry
 @Component
@@ -8,6 +9,9 @@ struct Index {
   @State marketLoading: boolean = false;
   @State marketError: string = '';
   @State snapshot: MarketSnapshot | null = null;
+  @State stockMatch: StockMatch | null = null;
+  @State stockLookupLoading: boolean = false;
+  @State stockLookupMessage: string = '';
 
   private async refreshMarket(): Promise<void> {
     if (this.marketLoading) {
@@ -21,6 +25,29 @@ struct Index {
       this.marketError = '行情接口暂时无法访问，请检查网络后重试';
     } finally {
       this.marketLoading = false;
+    }
+  }
+
+  private async lookupStock(): Promise<void> {
+    if (this.stockInput.trim().length === 0 || this.stockLookupLoading) {
+      this.stockLookupMessage = '先输入股票名称或六位代码';
+      return;
+    }
+    this.stockLookupLoading = true;
+    this.stockLookupMessage = '正在更新股票目录…';
+    try {
+      await StockDirectoryService.refresh();
+      this.stockMatch = StockDirectoryService.resolve(this.stockInput);
+      this.stockLookupMessage = this.stockMatch === null ?
+        '未匹配到股票，请检查名称或代码' :
+        '已匹配：' + this.stockMatch.name + '（' + this.stockMatch.code + '）';
+    } catch (_) {
+      this.stockMatch = StockDirectoryService.resolve(this.stockInput);
+      this.stockLookupMessage = this.stockMatch === null ?
+        '股票目录更新失败，暂未匹配到该股票' :
+        '网络更新失败，使用本地基础目录匹配';
+    } finally {
+      this.stockLookupLoading = false;
     }
   }
 
@@ -189,11 +216,39 @@ struct Index {
           Text('个股买卖预警')
             .fontSize(19)
             .fontWeight(FontWeight.Bold)
-          TextInput({ placeholder: '输入股票名称或六位代码', text: this.stockInput })
+          Row({ space: 8 }) {
+            TextInput({ placeholder: '输入股票名称或六位代码', text: this.stockInput })
+              .layoutWeight(1)
+              .onChange((value: string) => {
+                this.stockInput = value;
+                this.stockMatch = null;
+                this.stockLookupMessage = '';
+              })
+            Button(this.stockLookupLoading ? '查询中…' : '识别')
+              .height(40)
+              .enabled(!this.stockLookupLoading)
+              .onClick(() => {
+                this.lookupStock();
+              })
+          }
+          .width('100%')
+          if (this.stockLookupMessage.length > 0) {
+            Text(this.stockLookupMessage)
+              .fontSize(13)
+              .fontColor(this.stockMatch === null ? '#A66A00' : '#16834A')
+          }
+          if (this.stockMatch !== null) {
+            Row() {
+              Text(this.stockMatch.name)
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+              Blank()
+              Text(this.stockMatch.code)
+                .fontSize(16)
+                .fontColor('#245BDB')
+            }
             .width('100%')
-            .onChange((value: string) => {
-              this.stockInput = value;
-            })
+          }
           Text('个股行情与板块数据接口尚未接入')
             .fontSize(15)
             .fontColor('#B26A00')
