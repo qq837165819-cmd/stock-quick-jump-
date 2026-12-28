@@ -155,9 +155,16 @@ object MarketSentimentRepository {
             val name = item.optString("n", "")
             if (code.isBlank() || name.isBlank()) continue
             val zttj = item.optJSONObject("zttj")
-            val boards = item.optInt("lbc", 0).takeIf { it > 0 }
-                ?: zttj?.optInt("ct", 0)?.takeIf { it > 0 }
-                ?: 1
+            // The DTPool schema differs from ZTPool: continuous limit-down
+            // days are in top-level "days", not "lbc" or zttj.ct.
+            // Do not default missing DT values to 1.
+            val boards = if (endpoint == "getTopicDTPool") {
+                item.optInt("days", 0).takeIf { it > 0 } ?: 0
+            } else {
+                item.optInt("lbc", 0).takeIf { it > 0 }
+                    ?: zttj?.optInt("ct", 0)?.takeIf { it > 0 }
+                    ?: 1
+            }
             result.add(MarketPoolStock(
                 code = code,
                 name = name,
