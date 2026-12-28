@@ -267,9 +267,9 @@ object MarketSentimentRepository {
     }
 
     private fun requestJsonWithFallback(address: String): JSONObject? {
-        requestJson(address)?.let { return it }
+        runCatching { requestJson(address) }.getOrNull()?.let { return it }
         val alternate = address.replace("https://push2.eastmoney.com/", "https://push2delay.eastmoney.com/")
-        return if (alternate != address) requestJson(alternate) else null
+        return if (alternate != address) runCatching { requestJson(alternate) }.getOrNull() else null
     }
 
     private data class Quad(val first: Int?, val second: Int?, val third: Int?, val fourth: Double?, val fifth: Double?)
