@@ -96,7 +96,10 @@ object MarketSentimentRepository {
         if (zbResult == null) warnings.add("炸板池读取失败")
 
         val breadth = runCatching { fetchBreadth() }.getOrNull()
-        if (breadth == null) warnings.add("全市场涨跌家数/成交额读取失败")
+        if (breadth?.first == null || breadth.second == null || breadth.third == null) {
+            warnings.add("全市场涨跌家数读取失败（东方财富涨跌分布接口）")
+        }
+        if (breadth?.fourth == null) warnings.add("全市场成交额读取失败或分页不完整")
 
         val zt = ztResult.orEmpty()
         val dt = dtResult.orEmpty()
@@ -145,9 +148,11 @@ object MarketSentimentRepository {
 
     private fun fetchPool(endpoint: String, date: String): List<MarketPoolStock>? {
         val url = "https://push2ex.eastmoney.com/$endpoint?ut=$UT&dpt=wz.ztzt&Pageindex=0&pagesize=200&sort=fbt:asc&date=$date"
-        val root = requestJson(url) ?: return null
+        val root = requestJsonWithFallback(url) ?: return null
+        if (root.optInt("rc", 0) != 0) return null
         val data = root.optJSONObject("data") ?: return null
-        val pool = data.optJSONArray("pool") ?: return null
+        // A valid response with no pool means zero stocks, not a failed request.
+        val pool = data.optJSONArray("pool") ?: return emptyList()
         val result = mutableListOf<MarketPoolStock>()
         for (i in 0 until pool.length()) {
             val item = pool.optJSONObject(i) ?: continue
@@ -180,81 +185,100 @@ object MarketSentimentRepository {
         return result
     }
 
-    private fun fetchBreadth(): Quad? {
+    private fun fetchBreadth(): Quad {
         val now = System.currentTimeMillis()
-        breadthCache?.let { cached ->
-            if (now - breadthCacheAt < 10_000L) return cached
-        }
+        breadthCache?.let { cached -> if (now - breadthCacheAt < 10_000L) return cached }
 
-        // Eastmoney's clist endpoint is capped at 100 rows per page.
-        // Read all A-share pages; counting only page 1 causes market breadth to be wrong.
-        val rows = fetchMarketRows("m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048")
-            ?: return null
+        // Counts and turnover are independent: a failed turnover page must not
+        // erase valid advancing/declining/unchanged counts.
+        val distribution = fetchBreadthDistribution()
+        val amount = fetchMarketAmountYi()
+        val result = Quad(distribution?.first, distribution?.second, distribution?.third, amount, null)
+        breadthCache = result
+        breadthCacheAt = now
+        return result
+    }
+
+    private fun fetchBreadthDistribution(): Triple<Int, Int, Int>? {
+        val url = "https://push2ex.eastmoney.com/getTopicZDFenBu?ut=$UT&dpt=wz.ztzt"
+        val root = requestJsonWithFallback(url) ?: return null
+        if (root.optInt("rc", 0) != 0) return null
+        val fenbu = root.optJSONObject("data")?.optJSONArray("fenbu") ?: return null
         var up = 0
         var down = 0
         var flat = 0
-        var amount = 0.0
-        var priceSum = 0.0
-        var priceCount = 0
-        for (item in rows) {
-            val pct = item.optDouble("f3", 0.0)
-            val name = item.optString("f14", "")
-            val code = item.optString("f12", "")
-            // Common convention: breadth excludes ST; turnover includes ST but excludes Beijing.
-            if (!name.contains("ST", ignoreCase = true)) {
-                val lastPrice = item.optDouble("f2", Double.NaN)
-                if (!lastPrice.isNaN() && lastPrice > 0.0) { priceSum += lastPrice; priceCount++ }
-                when {
-                    pct > 0.0001 -> up++
-                    pct < -0.0001 -> down++
-                    else -> flat++
-                }
+        var buckets = 0
+        for (i in 0 until fenbu.length()) {
+            val bucket = fenbu.optJSONObject(i) ?: continue
+            val keys = bucket.keys()
+            while (keys.hasNext()) {
+                val key = keys.next().toIntOrNull() ?: continue
+                val count = bucket.optInt(key.toString(), 0).coerceAtLeast(0)
+                when { key > 0 -> up += count; key < 0 -> down += count; else -> flat += count }
+                buckets++
             }
-            val isBeijing = code.startsWith("4") || code.startsWith("8") ||
-                code.startsWith("92") || code.startsWith("83") || code.startsWith("87")
-            if (!isBeijing) amount += item.optDouble("f6", 0.0)
         }
-        return Quad(up, down, flat, amount / 100000000.0, if (priceCount > 0) priceSum / priceCount else null).also {
-            breadthCache = it
-            breadthCacheAt = now
+        return if (buckets > 0) Triple(up, down, flat) else null
+    }
+
+    private fun fetchMarketAmountYi(): Double? {
+        val fs = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048"
+        val rows = fetchMarketRows(fs) ?: return null
+        if (rows.isEmpty()) return null
+        var amount = 0.0
+        var validRows = 0
+        for (item in rows) {
+            val code = item.optString("f12", "")
+            val value = item.optDouble("f6", Double.NaN)
+            val isBeijing = code.startsWith("4") || code.startsWith("8") || code.startsWith("92") ||
+                code.startsWith("83") || code.startsWith("87")
+            if (!isBeijing && !value.isNaN() && value >= 0.0) { amount += value; validRows++ }
         }
+        return if (validRows > 0) amount / 100000000.0 else null
     }
 
     private fun fetchMarketRows(fs: String): List<JSONObject>? {
         val result = mutableListOf<JSONObject>()
+        val encodedFs = java.net.URLEncoder.encode(fs, "UTF-8")
         var page = 1
-        var total = Int.MAX_VALUE
-        while (result.size < total && page <= 70) {
-            val encodedFs = java.net.URLEncoder.encode(fs, "UTF-8")
+        var total = -1
+        while ((total < 0 || result.size < total) && page <= 70) {
             val url = "https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$encodedFs&fields=f12,f14,f2,f3,f6"
-            val root = requestJson(url) ?: return null
+            val root = requestJsonWithFallback(url) ?: return null
+            if (root.optInt("rc", 0) != 0) return null
             val data = root.optJSONObject("data") ?: return null
-            total = data.optInt("total", result.size)
+            total = data.optInt("total", -1)
+            if (total < 0) return null
             val diff = data.opt("diff")
             val rows = when (diff) {
                 is JSONArray -> diff
                 is JSONObject -> JSONArray().also { arr ->
-                    val keys = diff.keys()
-                    while (keys.hasNext()) arr.put(diff.optJSONObject(keys.next()))
+                    val keys = diff.keys().asSequence().toList().sortedBy { it.toIntOrNull() ?: Int.MAX_VALUE }
+                    keys.forEach { key -> diff.optJSONObject(key)?.let { arr.put(it) } }
                 }
                 else -> JSONArray()
             }
-            if (rows.length() == 0) break
-            for (i in 0 until rows.length()) {
-                rows.optJSONObject(i)?.let { result.add(it) }
-            }
+            if (rows.length() == 0) { if (result.size < total) return null else break }
+            for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { result.add(it) }
             page++
         }
-        return result.takeIf { it.isNotEmpty() }
+        // Never show a partial-market sum as the full-market turnover.
+        return result.takeIf { it.isNotEmpty() && (total <= 0 || it.size >= total) }
     }
 
-    private data class Quad(val first: Int, val second: Int, val third: Int, val fourth: Double, val fifth: Double?)
+    private fun requestJsonWithFallback(address: String): JSONObject? {
+        requestJson(address)?.let { return it }
+        val alternate = address.replace("https://push2.eastmoney.com/", "https://push2delay.eastmoney.com/")
+        return if (alternate != address) requestJson(alternate) else null
+    }
+
+    private data class Quad(val first: Int?, val second: Int?, val third: Int?, val fourth: Double?, val fifth: Double?)
 
     private fun requestJson(address: String): JSONObject? {
         val connection = (URL(address).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 9000
-            readTimeout = 12000
+            connectTimeout = 5000
+            readTimeout = 7000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
             setRequestProperty("Referer", REFERER)
