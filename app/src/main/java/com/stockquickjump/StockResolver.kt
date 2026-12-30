@@ -107,15 +107,21 @@ object StockResolver {
     fun resolve(input: String): Pair<String, String>? {
         val s = input.replace('\u3000', ' ').trim()
         val code = Regex("(?<!\\d)(\\d{6})(?!\\d)").find(s)?.groupValues?.get(1)
-        // First try to resolve a visible company name in the same title text.
-        // Tonghuashun often exposes both name and code together; code-first
-        // returned the placeholder "股票 605398" and discarded the real name.
+        // Prefer the known directory name when it matches the code.
         val nameHit = stocks.entries.sortedByDescending { it.key.length }
             .firstOrNull { s.contains(it.key) }
         if (code != null) {
             if (nameHit != null && nameHit.value == code) return nameHit.key to code
             val cachedName = stocks.entries.firstOrNull { it.value == code }?.key
             if (cachedName != null) return cachedName to code
+            // The stock directory may fail to refresh. OCR can still read the
+            // company name directly from Tonghuashun's title (e.g. 新炬网络\n605398).
+            val titleText = s.replace(code, " ")
+            val rawName = Regex("[\\u4e00-\\u9fff]{2,12}")
+                .findAll(titleText)
+                .map { it.value }
+                .firstOrNull { it !in setOf("深股通", "沪股通", "融资融券", "自选股", "Level", "行情") }
+            if (!rawName.isNullOrBlank()) return rawName to code
             if (nameHit != null) return nameHit.key to code
             return "股票 $code" to code
         }
