@@ -212,11 +212,16 @@ class StockJumpAccessibilityService : AccessibilityService() {
             for (i in 0 until node.childCount) scan(node.getChild(i), depth + 1)
         }
         if (root != null) scan(root, 0)
-        // If the accessibility tree is unavailable, use the latest title-strip OCR result.
-        return titleCandidates.asSequence()
+        // Prefer a real company name from the accessibility tree or OCR.
+        // A code-only accessibility node must not mask a better OCR result.
+        val treeMatches = titleCandidates.asSequence()
             .mapNotNull { StockResolver.resolve(it) }
             .distinctBy { it.second }
-            .firstOrNull() ?: lastTitleOcrStock
+            .toList()
+        val ocrMatch = lastTitleOcrStock
+        if (ocrMatch != null && !ocrMatch.first.startsWith("股票 ")) return ocrMatch
+        treeMatches.firstOrNull { !it.first.startsWith("股票 ") }?.let { return it }
+        return treeMatches.firstOrNull() ?: ocrMatch
     }
 
     private fun handleTextEvent(event: AccessibilityEvent) {
