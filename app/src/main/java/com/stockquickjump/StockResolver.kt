@@ -106,14 +106,20 @@ object StockResolver {
 
     fun resolve(input: String): Pair<String, String>? {
         val s = input.replace('\u3000', ' ').trim()
-        Regex("(?<!\\d)(\\d{6})(?!\\d)").find(s)?.let { m ->
-            val code = m.groupValues[1]
-            return (stocks.entries.firstOrNull { it.value == code }?.key ?: "股票 $code") to code
+        val code = Regex("(?<!\\d)(\\d{6})(?!\\d)").find(s)?.groupValues?.get(1)
+        // First try to resolve a visible company name in the same title text.
+        // Tonghuashun often exposes both name and code together; code-first
+        // returned the placeholder "股票 605398" and discarded the real name.
+        val nameHit = stocks.entries.sortedByDescending { it.key.length }
+            .firstOrNull { s.contains(it.key) }
+        if (code != null) {
+            if (nameHit != null && nameHit.value == code) return nameHit.key to code
+            val cachedName = stocks.entries.firstOrNull { it.value == code }?.key
+            if (cachedName != null) return cachedName to code
+            if (nameHit != null) return nameHit.key to code
+            return "股票 $code" to code
         }
-        // Longest name first avoids matching a shorter name inside a longer company name.
-        val hit = stocks.entries.sortedByDescending { it.key.length }.firstOrNull { s.contains(it.key) }
-            ?: return null
-        return hit.key to hit.value
+        return nameHit?.let { it.key to it.value }
     }
 
     fun stockCount(): Int = stocks.size
