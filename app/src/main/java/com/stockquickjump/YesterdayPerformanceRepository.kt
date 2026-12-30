@@ -13,6 +13,8 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 data class YesterdayPerformanceStock(
     val stock: LadderStock,
@@ -31,6 +33,11 @@ data class YesterdayPerformanceStock(
     }
 }
 
+data class StockSectorMembership(
+    val names: List<String>,
+    val memberCodes: Set<String>
+)
+
 data class YesterdayPerformanceSnapshot(
     val dateLabel: String,
     val updatedAt: String,
@@ -39,6 +46,14 @@ data class YesterdayPerformanceSnapshot(
 )
 
 object YesterdayPerformanceRepository {
+    private data class CachedSectorMembership(
+        val fetchedAt: Long,
+        val value: StockSectorMembership
+    )
+    private data class BoardRef(val code: String, val name: String)
+
+    private val membershipCache = ConcurrentHashMap<String, CachedSectorMembership>()
+    private val membershipExecutor = Executors.newFixedThreadPool(4)
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val codePattern = Regex("(?<!\\d)(\\d{6})(?!\\d)")
@@ -46,6 +61,94 @@ object YesterdayPerformanceRepository {
     @Volatile private var cachedStocks: List<LadderStock> = emptyList()
     @Volatile private var cachedDate: String = ""
     @Volatile private var poolFetchedAt: Long = 0L
+
+    fun loadStockSectors(code: String, callback: (StockSectorMembership?) -> Unit) {
+        executor.execute {
+            val result = runCatching { fetchStockSectors(code) }.getOrNull()
+            main.post { callback(result) }
+        }
+    }
+
+    private fun fetchStockSectors(rawCode: String): StockSectorMembership? {
+        val code = rawCode.filter { it.isDigit() }.takeLast(6)
+        if (!code.matches(Regex("\\d{6}"))) return null
+
+        val cached = membershipCache[code]
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAt < 6 * 60 * 60 * 1000L) {
+            return cached.value
+        }
+
+        val market = if (code.startsWith("6") || code.startsWith("9")) "1" else "0"
+        val secid = "$market.$code"
+        val ut = "fa5fd1943c7b386f172d6893dbfba10b"
+
+        // 按股票代码读取其所属行业/概念板块，而不是从当天涨停名单反推。
+        val membershipRoot = requestJson(
+            "https://push2.eastmoney.com/api/qt/slist/get?secid=$secid&fields=f12,f14&spt=3&ut=$ut&_=${System.currentTimeMillis()}"
+        )
+        val membershipData = membershipRoot?.optJSONObject("data")
+        val rawDiff = membershipData?.opt("diff")
+        val rawRows = when (rawDiff) {
+            is JSONArray -> (0 until rawDiff.length()).mapNotNull { rawDiff.optJSONObject(it) }
+            is JSONObject -> {
+                val rows = mutableListOf<JSONObject>()
+                val keys = rawDiff.keys()
+                while (keys.hasNext()) rows.add(rawDiff.optJSONObject(keys.next()) ?: continue)
+                rows
+            }
+            else -> emptyList()
+        }
+
+        val boards = rawRows.mapNotNull { row ->
+            val boardCode = row.optString("f12", "").trim()
+            val boardName = row.optString("f14", "").trim()
+            if (boardCode.startsWith("BK") && boardName.isNotBlank()) BoardRef(boardCode, boardName) else null
+        }.distinctBy { it.code }
+
+        // 行业名称作为板块名称匹配的兜底；板块成分股代码则用于精准匹配。
+        val stockInfo = requestJson(
+            "https://push2.eastmoney.com/api/qt/stock/get?secid=$secid&fields=f57,f58,f127&ut=$ut&_=${System.currentTimeMillis()}"
+        )?.optJSONObject("data")
+        val industry = stockInfo?.optString("f127", "")?.trim().orEmpty()
+        val names = (listOf(industry) + boards.map { it.name })
+            .filter { it.isNotBlank() && it != "--" }
+            .distinct()
+
+        val memberCodes = ConcurrentHashMap.newKeySet<String>()
+        // 成分股查询并发执行，避免逐个板块串行等待；最多检查前12个关联板块。
+        val jobs = boards.take(12).map { board ->
+            membershipExecutor.submit<Set<String>> { fetchBoardMemberCodes(board.code) }
+        }
+        jobs.forEach { job ->
+            runCatching { job.get(8, TimeUnit.SECONDS) }.getOrNull()?.let { memberCodes.addAll(it) }
+        }
+
+        if (names.isEmpty() && memberCodes.isEmpty()) return null
+        val result = StockSectorMembership(names, memberCodes.toSet())
+        membershipCache[code] = CachedSectorMembership(System.currentTimeMillis(), result)
+        return result
+    }
+
+    private fun fetchBoardMemberCodes(boardCode: String): Set<String> {
+        val fs = URLEncoder.encode("b:$boardCode+f:!50", "UTF-8")
+        val root = requestJson(
+            "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=2000&po=1&np=1&fltt=2&invt=2&fid=f3&fs=$fs&fields=f12,f14&_=${System.currentTimeMillis()}"
+        ) ?: return emptySet()
+        val rawDiff = root.optJSONObject("data")?.opt("diff")
+        val rows = when (rawDiff) {
+            is JSONArray -> (0 until rawDiff.length()).mapNotNull { rawDiff.optJSONObject(it) }
+            is JSONObject -> {
+                val list = mutableListOf<JSONObject>()
+                val keys = rawDiff.keys()
+                while (keys.hasNext()) list.add(rawDiff.optJSONObject(keys.next()) ?: continue)
+                list
+            }
+            else -> emptyList()
+        }
+        return rows.mapNotNull { row ->
+            row.optString("f12", "").trim().takeIf { it.matches(Regex("\\d{6}")) }
+        }.toSet()
+    }
 
     fun load(callback: (YesterdayPerformanceSnapshot?) -> Unit) {
         executor.execute {
