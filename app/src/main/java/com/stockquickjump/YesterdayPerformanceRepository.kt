@@ -102,17 +102,26 @@ object YesterdayPerformanceRepository {
         val result = linkedMapOf<String, LadderStock>()
         var sector = "其他"
         var order = 0
-        for (element in doc.select("h1,h2,h3,h4,tr")) {
-            if (element.tagName() != "tr") {
+        // 看盘吧页面曾使用 table/tr；新版页面可能改为 div/li 卡片。
+        // 保留标题顺序以便每只股票仍归入它上方的题材板块。
+        val elements = doc.select("h1,h2,h3,h4,tr,li,article,[class*=stock-row],[class*=stock-item],[class*=limit-item],div")
+        for (element in elements) {
+            val tag = element.tagName()
+            if (tag in setOf("h1", "h2", "h3", "h4")) {
                 val heading = element.text().trim()
                 if (heading.isNotBlank() && heading.length <= 28 &&
                     !heading.contains("涨停板复盘") && !heading.contains("往日涨停")) sector = heading
                 continue
             }
             val line = element.text().replace(Regex("\\s+"), " ").trim()
+            // 忽略包含整组股票的外层容器，只解析单只股票所在的短行/卡片。
+            if (line.length > 220) continue
             val code = codePattern.find(line)?.groupValues?.getOrNull(1) ?: continue
             if (result.containsKey(code)) continue
-            val name = element.selectFirst("a")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            if (!line.contains("板") && !line.contains("封板") && !line.contains("炸板")) continue
+            val name = element.select("a").firstOrNull { a ->
+                a.text().isNotBlank() && !codePattern.containsMatchIn(a.text())
+            }?.text()?.trim()?.takeIf { it.isNotBlank() }
                 ?: line.substringBefore(code).trim().takeIf { it.isNotBlank() } ?: continue
             val boards = boardPattern.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: if (line.contains("首板")) 1 else 0
