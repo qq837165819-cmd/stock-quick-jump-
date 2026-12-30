@@ -564,26 +564,23 @@ class FloatingMarketOverlay(
         rendering = true
         val root = basePanel("所属板块 · 昨日涨停今日表现", showBack = false)
         val performance = yesterdayPerformance
-        val ladderSector = stock?.let { selected ->
-            snapshot?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == selected.second } }
-        }
-        val membership = sellSectorMembership?.takeIf { it.names.isNotEmpty() || it.memberCodes.isNotEmpty() }
-        val sectorNames = mutableListOf<String>().apply {
-            membership?.names?.forEach { name -> if (name !in this) add(name) }
-            ladderSector?.name?.let { if (it !in this) add(it) }
-        }
-        val memberCodes = membership?.memberCodes.orEmpty()
-        val sectorFound = sectorNames.isNotEmpty() || memberCodes.isNotEmpty()
-        val sectorTitle = when {
-            sectorNames.isNotEmpty() -> sectorNames.take(3).joinToString(" / ") +
-                if (sectorNames.size > 3) " 等${sectorNames.size}个板块" else ""
-            memberCodes.isNotEmpty() -> "当前股票关联板块"
-            else -> "所属板块未识别"
-        }
         val allRows = performance?.stocks.orEmpty()
-        // 只保留当前股票所属板块的昨日涨停股；识别失败时绝不回退到全市场名单。
-        val members = if (!sectorFound) emptyList() else allRows.filter { item ->
-            item.stock.code in memberCodes || item.stock.industry in sectorNames
+        // 先用同花顺当前股票名称，在看盘吧昨日涨停名单中精确定位同一只股票；
+        // 再读取看盘吧该条记录上方的板块归属，并展示同一板块的昨日涨停股。
+        fun normalizeStockName(value: String): String =
+            value.trim().replace(Regex("[\\s　*]+"), "").uppercase(java.util.Locale.ROOT)
+        val currentName = stock?.first?.let { normalizeStockName(it) }.orEmpty()
+        val matchedYesterdayStock = allRows.firstOrNull {
+            currentName.isNotBlank() && normalizeStockName(it.stock.name) == currentName
+        }
+        val nameMatchedSector = matchedYesterdayStock?.stock?.industry?.takeIf {
+            it.isNotBlank() && it != "--" && it != "其他"
+        }
+        val sectorNames = listOfNotNull(nameMatchedSector)
+        val sectorTitle = nameMatchedSector ?: if (matchedYesterdayStock != null) "看盘吧未标注板块" else "昨日名单未按名称匹配到该股票"
+        val sectorFound = nameMatchedSector != null
+        val members = if (!sectorFound) emptyList() else allRows.filter {
+            it.stock.industry == nameMatchedSector
         }
         val validRows = members.filter { it.changePct != null }
         val avg = validRows.takeIf { it.isNotEmpty() }?.mapNotNull { it.changePct }?.average()
@@ -645,13 +642,14 @@ class FloatingMarketOverlay(
             !sectorFound -> {
                 val loading = sellSectorLoadingCode == stock.second
                 root.addView(TextView(service).apply {
-                    text = if (loading) "正在按股票代码识别所属行业/概念板块……"
-                        else "该股票所属板块暂未识别，已停止显示全市场涨停名单。"
+                    text = if (performanceLoading) "正在读取看盘吧昨日涨停名单……"
+                        else if (matchedYesterdayStock == null) "按同花顺股票名称，未在看盘吧昨日涨停名单中找到对应股票。"
+                        else "已找到该股票，但看盘吧未提供可用的板块名称。"
                     textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
                 })
                 if (!loading) root.addView(Button(service).apply {
-                    text = "重新识别所属板块"
-                    setOnClickListener { ensureSellSectorLoaded(stock.second, force = true) }
+                    text = "重新读取昨日涨停名单"
+                    setOnClickListener { loadYesterdayPerformance() }
                 })
             }
             members.isEmpty() -> {
