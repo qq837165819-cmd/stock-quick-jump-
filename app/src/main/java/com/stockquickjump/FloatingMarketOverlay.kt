@@ -49,6 +49,9 @@ class FloatingMarketOverlay(
     private fun shouldDeferPanelRedraw(): Boolean = System.currentTimeMillis() - lastUserInteractionAt < 2200L
     private var snapshot: LadderSnapshot? = null
     private var yesterdayPerformance: YesterdayPerformanceSnapshot? = null
+    private var sellSectorMembership: StockSectorMembership? = null
+    private var sellSectorRequestedCode: String? = null
+    private var sellSectorLoadingCode: String? = null
     private var performanceLoading = false
     private var sentiment: MarketSentimentSnapshot? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -532,7 +535,6 @@ class FloatingMarketOverlay(
     private fun openSellPanel() {
         closePanel()
         mode = PanelMode.SELL
-        showAllSellRows = false
         renderSellPanel()
         if (yesterdayPerformance == null && !performanceLoading) loadYesterdayPerformance()
         if (snapshot == null) loadData()
@@ -540,29 +542,61 @@ class FloatingMarketOverlay(
         refreshHandler.postDelayed(periodicRefresh, 10_000L)
     }
 
+    private fun ensureSellSectorLoaded(code: String, force: Boolean = false) {
+        if (!code.matches(Regex("\\d{6}"))) return
+        if (!force && sellSectorRequestedCode == code) return
+        sellSectorRequestedCode = code
+        sellSectorLoadingCode = code
+        sellSectorMembership = null
+        YesterdayPerformanceRepository.loadStockSectors(code) { result ->
+            if (sellSectorRequestedCode != code) return@loadStockSectors
+            sellSectorMembership = result
+            sellSectorLoadingCode = null
+            if (mode == PanelMode.SELL) renderSellPanel()
+        }
+    }
+
     private fun renderSellPanel() {
         if (mode != PanelMode.SELL || rendering || shouldDeferPanelRedraw()) return
+        val stock = currentStock()
+        stock?.let { ensureSellSectorLoaded(it.second) }
         removePanelView()
         rendering = true
-        val root = basePanel("昨日涨停股 · 今日表现", showBack = false)
-        val stock = currentStock()
+        val root = basePanel("所属板块 · 昨日涨停今日表现", showBack = false)
         val performance = yesterdayPerformance
         val ladderSector = stock?.let { selected ->
             snapshot?.sectors?.firstOrNull { sector -> sector.stocks.any { it.code == selected.second } }
         }
-        val sectorName = ladderSector?.name
+        val membership = sellSectorMembership?.takeIf { it.names.isNotEmpty() || it.memberCodes.isNotEmpty() }
+        val sectorNames = mutableListOf<String>().apply {
+            membership?.names?.forEach { name -> if (name !in this) add(name) }
+            ladderSector?.name?.let { if (it !in this) add(it) }
+        }
+        val memberCodes = membership?.memberCodes.orEmpty()
+        val sectorFound = sectorNames.isNotEmpty() || memberCodes.isNotEmpty()
+        val sectorTitle = when {
+            sectorNames.isNotEmpty() -> sectorNames.take(3).joinToString(" / ") +
+                if (sectorNames.size > 3) " 等${sectorNames.size}个板块" else ""
+            memberCodes.isNotEmpty() -> "当前股票关联板块"
+            else -> "所属板块未识别"
+        }
         val allRows = performance?.stocks.orEmpty()
-        val members = if (sectorName == null || showAllSellRows) allRows else allRows.filter { it.stock.industry == sectorName }
+        // 只保留当前股票所属板块的昨日涨停股；识别失败时绝不回退到全市场名单。
+        val members = if (!sectorFound) emptyList() else allRows.filter { item ->
+            item.stock.code in memberCodes || item.stock.industry in sectorNames
+        }
         val validRows = members.filter { it.changePct != null }
         val avg = validRows.takeIf { it.isNotEmpty() }?.mapNotNull { it.changePct }?.average()
         val continued = members.count { it.limitUp }
         val limitDown = members.count { it.limitDown }
         val deepWeak = members.count { it.changePct != null && it.changePct <= -5.0 && !it.limitDown }
         val negative = limitDown + deepWeak
+
         root.addView(TextView(service).apply {
-            text = (sectorName ?: "昨日全部涨停题材") + " · 看盘吧昨日名单"
+            text = (stock?.let { "${it.first} ${it.second} · " } ?: "") + sectorTitle
             textSize = 13f; typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(255, 211, 120)); setPadding(0, dp(5), 0, dp(8))
+            maxLines = 2
         })
         val summary = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -577,72 +611,82 @@ class FloatingMarketOverlay(
             cell.addView(TextView(service).apply { text = label; textSize = 9f; setTextColor(Color.LTGRAY) })
             summary.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        metric("昨日涨停", if (performance == null) "—" else members.size.toString(), Color.WHITE)
+        metric("昨日涨停", if (performance == null || !sectorFound) "—" else members.size.toString(), Color.WHITE)
         metric("今日均涨", avg?.let { String.format(java.util.Locale.CHINA, "%+.1f%%", it) } ?: "—",
             if (avg == null || avg >= 0.0) Color.rgb(255, 82, 92) else Color.rgb(75, 210, 135))
-        metric("继续涨停", if (performance == null) "—" else continued.toString(), Color.rgb(255, 100, 115))
-        metric("负反馈", if (performance == null) "—" else negative.toString(), Color.rgb(75, 210, 135))
+        metric("继续涨停", if (performance == null || !sectorFound) "—" else continued.toString(), Color.rgb(255, 100, 115))
+        metric("负反馈", if (performance == null || !sectorFound) "—" else negative.toString(), Color.rgb(75, 210, 135))
         root.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-        if (performance != null) {
+
+        if (performance != null && sectorFound) {
             root.addView(TextView(service).apply {
                 text = "大幅走低（≤-5%）：$deepWeak 只 · 跌停：$limitDown 只 · 行情缺失：${members.count { it.changePct == null }}只"
                 textSize = 10f; setTextColor(Color.rgb(255, 170, 150)); setPadding(dp(4), dp(2), dp(4), dp(6))
             })
         }
-        if (performance == null) {
-            root.addView(TextView(service).apply {
-                text = if (performanceLoading) "正在读取看盘吧昨日涨停名单及免费实时行情……" else "数据暂不可用，点击刷新重试。"
-                textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
-            })
-            root.addView(Button(service).apply {
-                text = "刷新名单和行情"
-                setOnClickListener { loadYesterdayPerformance() }
-            })
-        } else if (members.isEmpty()) {
-            root.addView(TextView(service).apply {
-                text = "已读取昨日涨停池，但当前题材没有匹配记录；可查看全部名单。"
-                textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
-            })
-            root.addView(Button(service).apply {
-                text = "显示全部昨日涨停股"
-                setOnClickListener {
-                    // A null current stock is not required; redraw with all rows by temporarily ignoring the filter.
-                    renderSellPanelAll()
-                }
-            })
-        } else {
-            root.addView(TextView(service).apply {
-                text = "昨日涨停股 · 今日实时涨跌幅（点击跳转同花顺）"
-                textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
-            })
-            val sellLeaderCode = members.maxByOrNull { it.stock.boards }?.stock?.code
-            val sellFirstBoardCode = members.filter { it.stock.boards == 1 }
-                .minByOrNull { it.stock.sourceOrder }?.stock?.code
-            members.sortedWith(compareByDescending<YesterdayPerformanceStock> { it.changePct ?: -999.0 })
-                .forEach { item ->
-                    val pct = item.changePct?.let { String.format(java.util.Locale.CHINA, "%+.2f%%", it) } ?: "行情缺失"
-                    val status = item.status
-                    val board = boardLabel(item.stock)
-                    addClickableStock(root, item.stock.name, item.stock.code, "$pct · $board · $status",
-                        showReason = false, highlight = item.stock.code == sellLeaderCode ||
-                            item.stock.code == sellFirstBoardCode)
-                }
+
+        when {
+            stock == null -> {
+                root.addView(TextView(service).apply {
+                    text = "请先在同花顺打开要查看的个股页面，再点击右侧“卖”。"
+                    textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
+                })
+            }
+            performance == null -> {
+                root.addView(TextView(service).apply {
+                    text = if (performanceLoading) "正在读取昨日涨停名单及免费实时行情……" else "昨日名单数据暂不可用，点击刷新重试。"
+                    textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
+                })
+                root.addView(Button(service).apply {
+                    text = "刷新名单和行情"
+                    setOnClickListener { loadYesterdayPerformance() }
+                })
+            }
+            !sectorFound -> {
+                val loading = sellSectorLoadingCode == stock.second
+                root.addView(TextView(service).apply {
+                    text = if (loading) "正在按股票代码识别所属行业/概念板块……"
+                        else "该股票所属板块暂未识别，已停止显示全市场涨停名单。"
+                    textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
+                })
+                if (!loading) root.addView(Button(service).apply {
+                    text = "重新识别所属板块"
+                    setOnClickListener { ensureSellSectorLoaded(stock.second, force = true) }
+                })
+            }
+            members.isEmpty() -> {
+                root.addView(TextView(service).apply {
+                    text = "该股票所属板块昨天没有匹配到涨停股。不会显示其他板块或全市场名单。"
+                    textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(10), 0, dp(10))
+                })
+            }
+            else -> {
+                root.addView(TextView(service).apply {
+                    text = "所属板块昨日涨停股 · 今日实时涨跌幅（点击跳转同花顺）"
+                    textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(4))
+                })
+                val sellLeaderCode = members.maxByOrNull { it.stock.boards }?.stock?.code
+                val sellFirstBoardCode = members.filter { it.stock.boards == 1 }
+                    .minByOrNull { it.stock.sourceOrder }?.stock?.code
+                members.sortedWith(compareByDescending<YesterdayPerformanceStock> { it.changePct ?: -999.0 })
+                    .forEach { item ->
+                        val pct = item.changePct?.let { String.format(java.util.Locale.CHINA, "%+.2f%%", it) } ?: "行情缺失"
+                        val status = item.status
+                        val board = boardLabel(item.stock)
+                        addClickableStock(root, item.stock.name, item.stock.code, "$pct · $board · $status",
+                            showReason = false, highlight = item.stock.code == sellLeaderCode ||
+                                item.stock.code == sellFirstBoardCode)
+                    }
+            }
         }
         root.addView(TextView(service).apply {
-            text = if (performance == null) "数据源：看盘吧 + 东方财富免费批量行情"
-                else "${performance.dateLabel} · 行情更新 ${performance.updatedAt} · 看盘吧名单 / 东方财富实时行情"
+            text = if (performance == null) "数据源：看盘吧 + 东方财富免费行情"
+                else "${performance.dateLabel} · 行情更新 ${performance.updatedAt} · 按当前股票所属板块筛选"
             textSize = 10f; setTextColor(Color.GRAY); setPadding(0, dp(7), 0, 0)
         })
         showScrollable(root, dp(620))
         rendering = false
-    }
-
-    private var showAllSellRows = false
-
-    private fun renderSellPanelAll() {
-        showAllSellRows = true
-        renderSellPanel()
     }
 
     private fun loadYesterdayPerformance() {
